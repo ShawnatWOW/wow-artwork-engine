@@ -22,7 +22,7 @@ import config from '../config/index.js';
 import logger from '../config/logger.js';
 import ffmpeg from './ffmpeg.js';
 import { sliceMaster } from './eonSlicer.js';
-import { isFramedPrompt, stripResidualBars, proveResidualBars, fitForAspect, describeEdges, trimDarkEdgeLines, measureEdgeLines, measureFrameFractions, allowanceFromFractions } from './bars.js';
+import { isFramedPrompt, stripResidualBars, proveResidualBars, fitForAspect, describeEdges, trimDarkEdgeLines, measureEdgeLines, measureFrameFractions, allowanceFromFractions, FRAMED_RESIDUE_MAX_FRAC } from './bars.js';
 import * as guardrailsModule from './guardrails.js';
 import * as qaModule from './qa.js';
 import { planJobs, POST, SURFACES, SPECS } from './generation/catalog.js';
@@ -416,6 +416,27 @@ async function generateStill(job, ctx) {
       costUsd: stillLive ? ((gen.costUsd ?? falPricing.seedreamCostUsd({ count: 1 })) + (stillCount > 1 ? falPricing.seedreamCostUsd({ count: stillCount - 1 }) : 0)) : 0,
     };
 
+    // FRAME CHECK (review 2026-11-27). A framed design whose border came out
+    // as a picture hanging on a wall, or as a deep shadow box, will not
+    // survive animation: every such still that was approved and animated
+    // came back with black bars ($16.22 each). Say so on the card NOW, while
+    // replacing the design costs three cents. Not a hard fail — the design
+    // stays visible — but the "frame:" prefix (not "qa:") makes it a blocking
+    // note: bulk animate skips it and animateStill refuses it. Live stills
+    // only (fixture art has no painted frame to judge).
+    let frameNote = null;
+    if (stillLive && job.style === 'frame_break' && isFramedPrompt(prompt) && qa.frameGate) {
+      try {
+        const frame = await qa.frameGate(finalStillPath);
+        if (!frame.ok) {
+          frameNote = `frame: ${frame.reason} — no video will be made from this design; use Replace or Tweak`;
+          logger.warn({ runId, surface: job.key, option: job.option, problems: frame.problems, thickness: frame.thickness }, 'Framed still failed the frame check');
+        }
+      } catch (err) {
+        logger.warn({ runId, surface: job.key, err: err.message }, 'Frame check could not run on this still — not judged');
+      }
+    }
+
     await repo.insertArtwork({
       runId, surface: job.surface, style: job.style, mediaType: 'still', stage: 'still',
       specKey: job.specKey, width: job.gen.width, height: job.gen.height,
@@ -427,7 +448,8 @@ async function generateStill(job, ctx) {
       s3KeyFinal: put.key, thumbnailKey: thumbKey, status: 'ready',
       // Borderline-dark scenes reach review with an amber note (emissive LED
       // signs handle dark backgrounds; the reviewer decides).
-      error: gate.warn ? `qa: ${gate.reason}` : null, ...stillLedger, ...closingFields, ...lineage,
+      error: [frameNote, gate.warn ? `qa: ${gate.reason}` : null].filter(Boolean).join(' | ') || null,
+      ...stillLedger, ...closingFields, ...lineage,
     });
     return { ready: 1, failed: 0, blocked: 0 };
   } catch (err) {
@@ -955,6 +977,36 @@ async function animateStill(still, ctx) {
   //      either: an aspect that still mismatches is center-cropped to fill
   //      the spec edge to edge, and the row is flagged for the reviewer.
   const framed = surface.post === POST.FRAME_BREAK && isFramedPrompt(still.prompt);
+  // The art's REAL shape, read off the file. The row stores the size the
+  // engine asked the painter for (4096 wide); GPT Image paints 3840 wide.
+  // Everything geometric below — the letterbox canvas, where the bars must
+  // be, the aspect the content should come back at — uses the file.
+  let artDims = { width: still.width, height: still.height };
+  try {
+    const probed = await ffmpeg.probe(ref);
+    if (probed.width && probed.height) artDims = { width: probed.width, height: probed.height };
+  } catch (err) {
+    logger.warn({ stillId: still.id, err: err.message }, 'Could not read the approved still\'s size — using the row\'s');
+  }
+  const artAspect = artDims.width && artDims.height ? artDims.width / artDims.height : null;
+  // FRAME CHECK before the motion spend (review 2026-11-27) — the same gate
+  // the still stage runs, repeated here because this is where the money goes:
+  // it also covers stills generated before the gate existed, and a design the
+  // reviewer approved despite the note. Throws → animateRun records the
+  // message on the still; nothing is rendered and nothing is charged.
+  const liveMode = (providers.mode || config.generationMode) === 'live';
+  if (framed && liveMode && qa?.frameGate) {
+    let frame = null;
+    try {
+      frame = await qa.frameGate(ref);
+    } catch (err) {
+      logger.warn({ stillId: still.id, err: err.message }, 'Frame check could not run before animation — not judged');
+    }
+    if (frame && !frame.ok) {
+      logger.warn({ stillId: still.id, problems: frame.problems, thickness: frame.thickness }, 'Animation refused: the painted frame is not a clean border');
+      throw new Error(`frame: ${frame.reason} — no video was made and nothing was charged; use Replace or Tweak on this design`);
+    }
+  }
   // The painted frame's thickness, measured on the APPROVED STILL (ground
   // truth: that is where the frame is painted). Every black edge the video
   // carries beyond it is padding and comes off (2026-10-27: guessing the
@@ -973,7 +1025,8 @@ async function animateStill(still, ctx) {
       return { path: input, warn: null, fit: 'exact' };
     }
     let contentPath = input;
-    const want = still.width / still.height;
+    let geometryStripped = false;
+    const want = artAspect ?? still.width / still.height;
     // Step 1 — geometry + proof.
     try {
       const rawDims = await ffmpeg.probe(input);
@@ -1008,6 +1061,7 @@ async function animateStill(still, ctx) {
           });
           logger.info({ stillId: still.id, bars, lumas }, 'Model letterboxed the render — stripped the proven-black padding');
           contentPath = out;
+          geometryStripped = true;
         } else {
           logger.warn({ stillId: still.id, bars, lumas }, 'Aspect excess is NOT proven-black padding — geometry left alone; measuring the real edges next');
         }
@@ -1018,7 +1072,14 @@ async function animateStill(still, ctx) {
     // Step 2 — measured residue, proven flat-black edge by edge.
     try {
       const out = path.join(dir, 'content_edges.mp4');
-      const r = await stripResidualBars({ input: contentPath, output: out, framed, frameFrac });
+      // A framed design whose letterbox geometry already removed has only
+      // slivers left to find: deeper black beside its frame is the scene
+      // (bars.js FRAMED_RESIDUE_MAX_FRAC) and is left alone.
+      const maxExcessFrac = framed && frameFrac && geometryStripped ? FRAMED_RESIDUE_MAX_FRAC : undefined;
+      const r = await stripResidualBars({ input: contentPath, output: out, framed, frameFrac, maxExcessFrac });
+      if (r.tooDeep?.length) {
+        logger.info({ stillId: still.id, edges: r.tooDeep, thickness: r.thickness }, 'Black beside the painted frame runs too deep to be padding — treated as the scene and left in place');
+      }
       if (r.path !== contentPath) {
         logger.info({ stillId: still.id, framed, stripped: describeEdges(r.strip), rejected: r.rejected }, 'Stripped residual black edges the model left around the art');
         contentPath = r.path;
@@ -1066,13 +1127,20 @@ async function animateStill(still, ctx) {
   // the padded image with the art spanning full width, and extraction strips
   // exactly the bars we added. Best-effort: any failure falls back to the
   // raw still URL (the old behavior).
+  // The canvas is built from the FILE's size (ffmpeg.letterboxReference) —
+  // built from the row's nominal size it put a 256px black column beside
+  // every GPT-painted design (review 2026-11-27).
   let referenceImageUrl = still.remote_url ?? null;
-  if (referenceImageUrl && still.width && still.height && still.width / still.height > 16 / 9) {
+  // Seedance's canvas rule: anything wider than 16:9 goes in pre-letterboxed
+  // to 16:9; everything else goes in as painted.
+  const canvas = artAspect && artAspect > 16 / 9 ? { aspect: 16 / 9, label: '16:9' } : null;
+  const needsPad = Boolean(canvas && Math.abs(canvas.aspect / artAspect - 1) > 0.005);
+  if (referenceImageUrl && needsPad) {
     try {
       const paddedRef = path.join(dir, 'ref_letterboxed.png');
-      await ffmpeg.padToAspect({ input: ref, output: paddedRef, width: still.width, height: still.height, aspect: 16 / 9 });
+      const lb = await ffmpeg.letterboxReference({ input: ref, output: paddedRef, aspect: canvas.aspect });
       referenceImageUrl = (await uploadToFalStorage({ sourcePath: paddedRef, contentType: 'image/png' })).url;
-      logger.info({ stillId: still.id }, 'Seedance reference pre-letterboxed to 16:9');
+      logger.info({ stillId: still.id, art: `${lb.art.width}x${lb.art.height}`, canvas: `${lb.width}x${lb.height}`, at: { x: lb.x, y: lb.y }, ratio: canvas.label }, 'Reference pre-letterboxed for the video model');
     } catch (err) {
       logger.warn({ stillId: still.id, err: err.message }, 'Reference letterboxing failed — sending the raw still');
     }
@@ -1211,16 +1279,26 @@ async function animateStill(still, ctx) {
   const auditDelivered = async (file) => {
     if (String(gen.model || '').startsWith('fixture')) return null;
     try {
+      // A framed design measured on its still: black past the painted frame is
+      // either padding or a dark scene beside the frame — the measurement
+      // cannot tell them apart, so the card says exactly that and a person
+      // looks, instead of "do not send" on what may be a good render.
+      const framedMeasured = framed && Boolean(frameFrac);
       const p = await proveResidualBars(file, { framed, frameFrac });
       if (p.plan) {
-        logger.error({ stillId: still.id, thickness: p.thickness, strip: p.plan.strip }, 'BLACK BARS remain on the delivered file');
-        return `qa: BLACK BARS remain on the delivered file (${describeEdges(p.plan.strip)}) — do not send; re-animate`;
+        logger.error({ stillId: still.id, thickness: p.thickness, strip: p.plan.strip, framedMeasured }, 'BLACK BARS remain on the delivered file');
+        return framedMeasured
+          ? `qa: black runs past the painted frame on the delivered file (${describeEdges(p.plan.strip)}) — check the video before sending: it is either leftover padding (re-animate) or a dark scene beside the frame (fine)`
+          : `qa: BLACK BARS remain on the delivered file (${describeEdges(p.plan.strip)}) — do not send; re-animate`;
       }
       const allowancePx = frameFrac ? allowanceFromFractions(frameFrac, finalSpec) : undefined;
       const lines = await measureEdgeLines(file, { allowancePx });
       if (lines.lines.length) {
-        logger.error({ stillId: still.id, edges: lines.lines, thickness: lines.thickness, stats: lines.stats }, 'DARK EDGE BAND remains on the delivered file');
-        return `qa: DARK EDGE BAND remains on the delivered file (${describeEdges(lines.thickness)}) — do not send; re-animate`;
+        logger.error({ stillId: still.id, edges: lines.lines, thickness: lines.thickness, stats: lines.stats, framedMeasured }, 'DARK EDGE BAND remains on the delivered file');
+        const named = Object.fromEntries(lines.lines.map((e) => [e, lines.thickness[e]]));
+        return framedMeasured
+          ? `qa: black runs past the painted frame on the delivered file (${describeEdges(named)}) — check the video before sending: it is either leftover padding (re-animate) or a dark scene beside the frame (fine)`
+          : `qa: DARK EDGE BAND remains on the delivered file (${describeEdges(lines.thickness)}) — do not send; re-animate`;
       }
       return null;
     } catch (err) {

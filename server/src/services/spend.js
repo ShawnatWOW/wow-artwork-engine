@@ -31,6 +31,7 @@
 
 import config from '../config/index.js';
 import falPricing from './generation/falPricing.js';
+import { estimateCosts } from './estimates.js';
 
 /** 'YYYY-MM' for a date-ish value (Date, ISO string, 'YYYY-MM-DD'), else null. */
 export function monthKey(v) {
@@ -152,6 +153,10 @@ export async function computeSpend({ repo, month } = {}) {
     totalUsd: round(stillsUsd + videosUsd + previewsUsd),
     // The canonical rate book these figures come from (for display/audit).
     rates: falPricing.REFERENCE_PER_SECOND,
+    // What the NEXT design / batch / video costs at the current painter and
+    // settings — what the dashboard's buttons quote (they used to hard-code
+    // the retired $0.03 Seedream price; see estimates.js).
+    estimates: estimateCosts(),
   };
 }
 

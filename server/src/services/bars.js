@@ -20,6 +20,7 @@
 // on their own; the async ones drive ffmpeg.
 
 import ffmpeg from './ffmpeg.js';
+import { checkFrame, MAX_THICKNESS_FRAC, RIM_MIN_COVERAGE } from './frameCheck.js';
 
 /** Mean luma (0-255) at or below which a band counts as padding. True black pads at ~16. (Kept for the geometric step.) */
 export const BAR_YAVG_MAX = 28;
@@ -59,6 +60,34 @@ export const EDGE_LINE_MAX_PASSES = 3;
  * edges measured 37+ (and a limit of 32 already swallowed 298px of a dark sky).
  */
 export const DETECT_LIMIT = 24;
+/**
+ * Tolerance on a painted frame's allowance. The frame is measured on the
+ * still and compared with a black run measured on the video — two different
+ * rulers at two different sizes — so a run only counts as padding once it
+ * passes the frame by this fraction of the frame's own thickness (min 2px).
+ * A few px of padding beside a black frame is invisible; a frame shaved on
+ * one side is not.
+ */
+export const FRAME_SLACK_FRAC = 0.2;
+/** A painted frame never excuses more than this much of an axis (deeper is a box — frameCheck refuses those). */
+export const FRAME_MAX_FRAC = MAX_THICKNESS_FRAC;
+/**
+ * How a FRAMED design's black edges are read over the clip: the TYPICAL frame
+ * (per-edge median), not the worst one. Worst-case is right for a borderless
+ * piece — any black at the edge is a bar, even for a second. Beside a black
+ * frame it is wrong: one dark moment in the scene runs black from the frame
+ * into the picture and reads as a bar far deeper than the frame. Padding that
+ * a locked camera leaves is there in every frame, so the median still sees it.
+ */
+export const FRAMED_MODE = 'median';
+/**
+ * On a framed design, once the letterbox has been stripped by geometry, black
+ * that passes the painted frame by more than this fraction of the axis is not
+ * leftover padding (that is a few px) — it is a dark scene beside the frame.
+ * It is left alone and reported, never cut: cutting from the outside in would
+ * take the frame off and leave the dark scene at the edge.
+ */
+export const FRAMED_RESIDUE_MAX_FRAC = 0.05;
 
 const EDGES = ['top', 'bottom', 'left', 'right'];
 
@@ -107,6 +136,7 @@ export function planResidualStrip({
   width, height, box, framed = false, maxFrac = MAX_STRIP_FRAC, minPx = MIN_STRIP_PX, skipEdges = [],
   overshoot, // px cut into the art on every stripped edge; default overshootFor(axis); 0 disables
   allowancePx, // per-edge px of black that BELONGS to the design (the painted frame, measured on the approved still)
+  maxExcessFrac, // framed only: black passing the frame by more than this fraction of the axis is scene, not padding — left alone
 } = {}) {
   if (!width || !height || !box) return null;
   const thickness = edgeThickness({ width, height, box });
@@ -120,12 +150,17 @@ export function planResidualStrip({
     ? Object.fromEntries(EDGES.map((e) => [e, Math.max(0, Math.round(allowancePx[e] || 0))]))
     : Object.fromEntries(EDGES.map((e) => [e, framed ? sorted[1] : 0]));
   const strip = {};
+  const tooDeep = [];
   for (const edge of EDGES) {
     const axis = edge === 'top' || edge === 'bottom' ? height : width;
     const excess = thickness[edge] - allowance[edge];
     const cap = Math.floor(axis * maxFrac);
     const over = overshoot === undefined ? overshootFor(axis) : overshoot;
-    strip[edge] = !skipEdges.includes(edge) && excess >= minPx ? Math.min(excess + over, cap) : 0;
+    // A still-measured frame gets its tolerance (frameSlack); the guess and borderless do not.
+    const need = Math.max(minPx, allowancePx ? frameSlack(allowance[edge]) : 0);
+    const scene = maxExcessFrac !== undefined && excess > axis * maxExcessFrac;
+    if (scene && !skipEdges.includes(edge)) tooDeep.push(edge);
+    strip[edge] = !skipEdges.includes(edge) && !scene && excess >= need ? Math.min(excess + over, cap) : 0;
   }
   if (!EDGES.some((e) => strip[e] > 0)) return null;
   // Round offsets UP and sizes DOWN to even numbers (yuv420): rounding must
@@ -137,7 +172,7 @@ export function planResidualStrip({
   const cropW = evenDown(width - x - strip.right);
   const cropH = evenDown(height - y - strip.bottom);
   if (cropW < 16 || cropH < 16) return null; // degenerate — never cut the picture away
-  return { crop: { x, y, width: cropW, height: cropH }, strip, allowance, thickness };
+  return { crop: { x, y, width: cropW, height: cropH }, strip, allowance, thickness, tooDeep };
 }
 
 /**
@@ -170,17 +205,88 @@ export function fitForAspect({ width, height, wantAspect, tolerance = 0.03 } = {
   return Math.abs(got - wantAspect) / wantAspect <= tolerance ? 'exact' : 'cover';
 }
 
+/** px a black run must pass a painted frame by before it counts as padding. Pure. */
+export function frameSlack(allowancePx, { frac = FRAME_SLACK_FRAC } = {}) {
+  const a = Number(allowancePx) || 0;
+  return a > 0 ? Math.max(2, Math.round(a * frac)) : 0;
+}
+
+const PAIRS = [['top', 'bottom'], ['left', 'right']];
+
+/**
+ * One frame thickness per edge from the two ways of reading a framed still.
+ *
+ *   black     the pure-black run in from each edge (cropdetect at DETECT_LIMIT)
+ *   boundary  the straight line where the frame meets the scene (frameCheck),
+ *             or null on an edge that has no crisp one
+ *
+ *   near      the near-black run in from each edge (frameCheck): the frame
+ *             plus any dark scene that melts into it
+ *
+ * Why (review 2026-11-27, still 628): painters LIGHT the frame like an
+ * object. On 40 real framed stills the pure-black run read the top strip as
+ * zero on 30 — its lit face sits just above the black threshold — and often
+ * the sides too. The video then shows that same frame a shade darker, the
+ * whole strip measures as a black bar, and with nothing excused it was cut
+ * off and the picture zoomed to fill ("center-cropped… BLACK BARS remain").
+ * The boundary line does not care how the frame is lit, but a dark scene
+ * hides it; and where a dark scene meets the frame, a video a shade darker
+ * runs black straight through both. So:
+ *   1. the FRAME on each edge is the deeper of its black run and its line;
+ *   2. an edge with no line borrows its opposite's frame (a border is the
+ *      same width top and bottom, left and right; lopsided frames are
+ *      refused before animation);
+ *   3. an axis with no frame at all borrows from the other axis in PIXELS
+ *      (on the real stills the side strips are never thinner in px than the
+ *      top/bottom ones; top/bottom run about half the sides);
+ *   4. each edge then excuses the deeper of its frame and its near-black
+ *      run — black the approved design itself carries there;
+ *   5. nothing exceeds FRAME_MAX_FRAC.
+ * Every rule errs toward keeping black: on a framed design a sliver of
+ * padding beside the frame is invisible, a missing frame is not. Pure.
+ * @param {{black: object, boundary?: object|null, near?: object|null, aspect: number}} m fractions of each edge's own axis; aspect = width/height
+ */
+export function resolveFrameFractions({ black, boundary, near, aspect } = {}) {
+  const b = Object.fromEntries(EDGES.map((e) => [e, Math.max(0, Number(black?.[e]) || 0)]));
+  const line = Object.fromEntries(EDGES.map((e) => [e, Number.isFinite(boundary?.[e]) && boundary[e] > 0 ? boundary[e] : null]));
+  const frame = Object.fromEntries(EDGES.map((e) => [e, Math.max(b[e], line[e] ?? 0)]));
+  for (const [a, c] of PAIRS) {
+    const direct = { [a]: frame[a], [c]: frame[c] };
+    if (line[a] === null) frame[a] = Math.max(direct[a], direct[c]);
+    if (line[c] === null) frame[c] = Math.max(direct[c], direct[a]);
+  }
+  if (aspect > 0) {
+    const tb = Math.min(frame.top, frame.bottom);
+    const lr = Math.min(frame.left, frame.right);
+    if (frame.left === 0 && frame.right === 0 && tb > 0) frame.left = frame.right = tb / aspect;
+    if (frame.top === 0 && frame.bottom === 0 && lr > 0) frame.top = frame.bottom = 0.5 * lr * aspect;
+  }
+  return Object.fromEntries(EDGES.map((e) => [e, Math.min(Math.max(frame[e], Math.max(0, Number(near?.[e]) || 0)), FRAME_MAX_FRAC[e])]));
+}
+
 /**
  * The painted frame of a FRAMED design, measured on its approved still as a
  * fraction of each dimension — ground truth for how much black belongs at
  * each edge of the finished video. A borderless still measures 0 all round.
+ * See resolveFrameFractions for how the two readings are combined.
  * @returns {Promise<{top:number,bottom:number,left:number,right:number}>}
  */
 export async function measureFrameFractions(stillPath, { limit = DETECT_LIMIT } = {}) {
   const det = await ffmpeg.detectContentBox(stillPath, { limit, sampleFps: 1 });
   const t = edgeThickness(det);
   if (!det.width || !det.height) return { top: 0, bottom: 0, left: 0, right: 0 };
-  return { top: t.top / det.height, bottom: t.bottom / det.height, left: t.left / det.width, right: t.right / det.width };
+  const black = { top: t.top / det.height, bottom: t.bottom / det.height, left: t.left / det.width, right: t.right / det.width };
+  let boundary = null;
+  let near = null;
+  try {
+    const frame = await checkFrame(stillPath);
+    // Only edges the frame actually touches: where a wall, not the frame,
+    // meets the picture's edge there is no border to excuse.
+    const flush = (e) => (frame.edges?.[e]?.rim ?? 0) >= RIM_MIN_COVERAGE;
+    boundary = Object.fromEntries(EDGES.map((e) => [e, flush(e) ? frame.thickness?.[e] ?? null : null]));
+    near = Object.fromEntries(EDGES.map((e) => [e, flush(e) ? frame.edges[e].runFrac ?? 0 : 0]));
+  } catch { /* the black run alone — the pre-2026-11-27 behaviour */ }
+  return resolveFrameFractions({ black, boundary, near, aspect: det.width / det.height });
 }
 
 /** Frame fractions → px at a given clip size. Pure. */
@@ -196,11 +302,11 @@ export function allowanceFromFractions(frac, { width, height } = {}) {
  * Measure the black edges of a clip over its whole length.
  * @returns {Promise<{width, height, box, thickness, plan}>} plan is null when clean.
  */
-export async function measureResidualBars(input, { framed = false, frameFrac, limit = DETECT_LIMIT, sampleFps = 2 } = {}) {
-  const det = await ffmpeg.detectContentBox(input, { limit, sampleFps });
+export async function measureResidualBars(input, { framed = false, frameFrac, limit = DETECT_LIMIT, sampleFps = 2, maxExcessFrac } = {}) {
+  const det = await ffmpeg.detectContentBox(input, { limit, sampleFps, mode: frameFrac ? FRAMED_MODE : 'intersection' });
   const thickness = edgeThickness(det);
   const allowancePx = allowanceFromFractions(frameFrac, det);
-  const plan = planResidualStrip({ width: det.width, height: det.height, box: det.box, framed, allowancePx });
+  const plan = planResidualStrip({ width: det.width, height: det.height, box: det.box, framed, allowancePx, maxExcessFrac: frameFrac ? maxExcessFrac : undefined });
   return { ...det, thickness, allowancePx, plan };
 }
 
@@ -214,8 +320,8 @@ export async function measureResidualBars(input, { framed = false, frameFrac, li
  * by a luma test. `rejected` stays in the result for callers; it is always [].
  * @returns {Promise<{width, height, box, thickness, plan, rejected}>}
  */
-export async function proveResidualBars(input, { framed = false, frameFrac, sampleFps = 2 } = {}) {
-  const m = await measureResidualBars(input, { framed, frameFrac, sampleFps });
+export async function proveResidualBars(input, { framed = false, frameFrac, sampleFps = 2, maxExcessFrac } = {}) {
+  const m = await measureResidualBars(input, { framed, frameFrac, sampleFps, maxExcessFrac });
   return { ...m, rejected: [] };
 }
 
@@ -223,11 +329,11 @@ export async function proveResidualBars(input, { framed = false, frameFrac, samp
  * Remove the proven black edges from a clip.
  * @returns {Promise<{path, strip, rejected, thickness}>} path === input when nothing was stripped.
  */
-export async function stripResidualBars({ input, output, framed = false, frameFrac, sampleFps = 2 }) {
-  const p = await proveResidualBars(input, { framed, frameFrac, sampleFps });
-  if (!p.plan) return { path: input, strip: null, rejected: p.rejected, thickness: p.thickness };
+export async function stripResidualBars({ input, output, framed = false, frameFrac, sampleFps = 2, maxExcessFrac }) {
+  const p = await proveResidualBars(input, { framed, frameFrac, sampleFps, maxExcessFrac });
+  if (!p.plan) return { path: input, strip: null, rejected: p.rejected, thickness: p.thickness, tooDeep: [] };
   await ffmpeg.cropColumn({ input, output, ...p.plan.crop });
-  return { path: output, strip: p.plan.strip, rejected: p.rejected, thickness: p.thickness };
+  return { path: output, strip: p.plan.strip, rejected: p.rejected, thickness: p.thickness, tooDeep: p.plan.tooDeep };
 }
 
 /** Outer / inner band pair for one edge at the delivered size. Pure. */
@@ -257,8 +363,8 @@ export function isDarkEdgeLine({ outer, inner, maxLuma = EDGE_LINE_MAX_LUMA, rat
  * @returns {Promise<{width, height, lines: string[], thickness: object, framesWithBar: object, frames: number}>}
  */
 export async function measureEdgeLines(input, { sampleFps = 4, allowancePx, limit = DETECT_LIMIT } = {}) {
-  const det = await ffmpeg.detectContentBox(input, { limit, sampleFps, mode: 'intersection' });
-  const lines = EDGES.filter((e) => (det.thickness[e] || 0) > (allowancePx?.[e] || 0));
+  const det = await ffmpeg.detectContentBox(input, { limit, sampleFps, mode: allowancePx ? FRAMED_MODE : 'intersection' });
+  const lines = EDGES.filter((e) => (det.thickness[e] || 0) > (allowancePx?.[e] || 0) + frameSlack(allowancePx?.[e]));
   return { width: det.width, height: det.height, lines, thickness: det.thickness, framesWithBar: det.framesWithBar, frames: det.frames };
 }
 
@@ -271,6 +377,11 @@ export async function measureEdgeLines(input, { sampleFps = 4, allowancePx, limi
  * capped at FINAL_MAX_STRIP_FRAC of the axis; then scaled straight back to
  * the exact spec — 'exact' when the cut kept the aspect within 5%, 'cover'
  * (center-crop, no distortion) otherwise. Always produces `output`.
+ * FRAMED designs (allowancePx given): black that passes the painted frame by
+ * more than FRAMED_RESIDUE_MAX_FRAC of the axis (or the cap) is not cut at
+ * all — it is a dark scene beside the frame, and cutting from the outside in
+ * would take the frame off and zoom the picture (still 628). The edge is
+ * named in `capped` and the delivered-file audit reports it for a person.
  * @returns {Promise<{path, cut, measured, fit, capped: string[]}>}
  */
 export async function trimDarkEdgeLines({ input, output, width, height, allowancePx, sampleFps = 4, maxFrac = FINAL_MAX_STRIP_FRAC, safetyPx = EDGE_SAFETY_PX }) {
@@ -280,10 +391,14 @@ export async function trimDarkEdgeLines({ input, output, width, height, allowanc
   const capped = [];
   for (const e of EDGES) {
     const axis = e === 'top' || e === 'bottom' ? height : width;
-    const excess = Math.max(0, (m.thickness[e] || 0) - (allowancePx?.[e] || 0));
+    const over = (m.thickness[e] || 0) - (allowancePx?.[e] || 0);
+    const excess = over > frameSlack(allowancePx?.[e]) ? over : 0;
     let px = safetyPx + (excess > 0 ? excess + overshootFor(axis) : 0);
     const cap = Math.floor(axis * maxFrac);
-    if (px > cap) { px = cap; capped.push(e); }
+    // Framed: by this pass only slivers of padding can be left, so black
+    // that passes the frame by more than FRAMED_RESIDUE_MAX_FRAC is the scene.
+    const scene = Boolean(allowancePx) && excess > axis * FRAMED_RESIDUE_MAX_FRAC;
+    if (scene || px > cap) { px = allowancePx ? safetyPx : cap; capped.push(e); }
     cut[e] = evenUp(px);
   }
   const cw = width - cut.left - cut.right;
@@ -306,6 +421,6 @@ export default {
   OVERSHOOT_FRAC, OVERSHOOT_MIN_PX, EDGE_LINE_TRIM_PX, EDGE_LINE_MAX_PASSES,
   edgeThickness, isFramedPrompt, overshootFor, planResidualStrip, bandRegion, fitForAspect,
   measureResidualBars, proveResidualBars, stripResidualBars, describeEdges,
-  measureFrameFractions, allowanceFromFractions, edgeLineBands, isDarkEdgeLine, measureEdgeLines, trimDarkEdgeLines,
-  EDGE_SAFETY_PX, FINAL_MAX_STRIP_FRAC,
+  measureFrameFractions, resolveFrameFractions, frameSlack, allowanceFromFractions, edgeLineBands, isDarkEdgeLine, measureEdgeLines, trimDarkEdgeLines,
+  EDGE_SAFETY_PX, FINAL_MAX_STRIP_FRAC, FRAME_SLACK_FRAC, FRAME_MAX_FRAC, FRAMED_MODE, FRAMED_RESIDUE_MAX_FRAC,
 };

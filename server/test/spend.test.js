@@ -133,3 +133,60 @@ test('spend: only the requested month counts (week_of fallback for old rows)', a
   const cur = await computeSpend({ repo });
   assert.equal(cur.stills.count, 1);
 });
+
+// --- Cost estimates for the dashboard's buttons (review 2026-11-27) ----------
+// The buttons quoted "~$0.03" a design and "~$0.30" a batch — the retired
+// Seedream price — while batch 51's nine designs cost $1.36 on the ledger.
+test('estimateCosts: live figures match what batch 51 actually cost on the ledger', async () => {
+  const { estimateCosts } = await import('../src/services/estimates.js');
+  const { default: cfg } = await import('../src/config/index.js');
+  const prev = { provider: cfg.stillProvider, quality: cfg.fal.gptImageQuality, up: { ...cfg.fal.upscale }, res: cfg.fal.resolution, model: cfg.fal.seedanceModel };
+  cfg.stillProvider = 'gptimage'; cfg.fal.gptImageQuality = 'xhigh';
+  cfg.fal.upscale.enabled = true; cfg.fal.upscale.factor = 4; cfg.fal.resolution = '720p';
+  cfg.fal.seedanceModel = 'bytedance/seedance-2.5/image-to-video';
+  try {
+    const e = estimateCosts({ mode: 'live' });
+    assert.equal(e.live, true);
+    // Ledger rows of batch 51 (2026-11-25): 662 = $0.03 (framed, Seedream),
+    // 663/664 = $0.1345, 665-667 = $0.1525, 668-670 = $0.20.
+    assert.deepEqual(e.designs.spectacular.options, [0.03, 0.1345, 0.1345]);
+    assert.deepEqual(e.designs.eon_connected.options, [0.1525, 0.1525, 0.1525]);
+    assert.deepEqual(e.designs.eon_single.options, [0.2, 0.2, 0.2]);
+    // "Add another design" never lands on the framed slot.
+    assert.equal(e.designs.spectacular.typical, 0.1345);
+    assert.equal(e.batchUsd, 1.36);
+    // EON ledger: 3x$0.4635 + 3x$1.8541 = $6.95 a set; single pillar $6.93.
+    assert.equal(e.videos.eon_connected.usd, 6.95);
+    assert.equal(e.videos.eon_single.usd, 6.93);
+    assert.equal(e.videos.eon_connected.seconds, 15);
+    // A style preview is painted by GPT Image at 2048x688 (the legal size
+    // nearest the sign's 2048x566) — not the old flat $0.03.
+    assert.ok(e.styles.previewUsd > 0.05 && e.styles.previewUsd < 0.15, `preview ${e.styles.previewUsd}`);
+    assert.equal(e.styles.analyzeUsd, Math.round((e.styles.previewUsd + 0.02) * 1e4) / 1e4);
+  } finally {
+    cfg.stillProvider = prev.provider; cfg.fal.gptImageQuality = prev.quality; Object.assign(cfg.fal.upscale, prev.up); cfg.fal.resolution = prev.res; cfg.fal.seedanceModel = prev.model;
+  }
+});
+
+test('estimateCosts: fixture mode is free; STILL_PROVIDER=seedream prices every design at the flat Seedream rate', async () => {
+  const { estimateCosts, stillCostUsd, painterFor } = await import('../src/services/estimates.js');
+  const { SURFACES } = await import('../src/services/generation/catalog.js');
+  const free = estimateCosts({ mode: 'fixture' });
+  assert.equal(free.live, false);
+  assert.equal(free.batchUsd, 0);
+  for (const d of Object.values(free.designs)) assert.deepEqual([...d.options, d.typical], [0, 0, 0, 0]);
+  for (const v of Object.values(free.videos)) assert.equal(v.usd, 0);
+  assert.deepEqual(free.styles, { previewUsd: 0, analyzeUsd: 0 });
+  const spectacular = SURFACES.find((s) => s.key === 'spectacular');
+  assert.equal(painterFor(spectacular, 1, { stillProvider: 'gptimage' }), 'seedream');
+  assert.equal(painterFor(spectacular, 2, { stillProvider: 'gptimage' }), 'gptimage');
+  for (const s of SURFACES) for (const o of [1, 2, 3]) assert.equal(stillCostUsd(s, o, { stillProvider: 'seedream' }), 0.03);
+});
+
+test('computeSpend carries the estimates the dashboard labels read', async () => {
+  const { computeSpend } = await import('../src/services/spend.js');
+  const { createMemoryRepo } = await import('../src/db/memoryRepo.js');
+  const out = await computeSpend({ repo: createMemoryRepo(), month: '2026-11' });
+  assert.ok(out.estimates && out.estimates.designs.spectacular && typeof out.estimates.batchUsd === 'number');
+  assert.equal(out.estimates.optionsPerSurface, 3);
+});

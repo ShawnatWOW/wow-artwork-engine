@@ -12,6 +12,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import config from '../config/index.js';
+import { checkFrame } from './frameCheck.js';
 
 const execFileP = promisify(execFile);
 const FFMPEG = () => config.ffmpeg.ffmpegPath;
@@ -88,4 +89,15 @@ export async function satDrift(videoPath, { warnAt = SAT_DRIFT_WARN } = {}) {
   };
 }
 
-export default { measureLuma, lumaGate, satDrift, LUMA_HARD_MIN, LUMA_WARN_BELOW, LUMA_MAX, SAT_DRIFT_WARN };
+/**
+ * Gate a FRAMED design on its painted frame (review 2026-11-27): a frame
+ * painted as a picture on a wall, or as a deep shadow box, cannot survive
+ * animation — every such still that was animated came back with black bars
+ * at $16.22 a render. See frameCheck.js for the measurement and its limits.
+ * @returns {Promise<{ok, reason?, problems, thickness, edges}>}
+ */
+export async function frameGate(imagePath) {
+  return checkFrame(imagePath);
+}
+
+export default { measureLuma, lumaGate, satDrift, frameGate, LUMA_HARD_MIN, LUMA_WARN_BELOW, LUMA_MAX, SAT_DRIFT_WARN };

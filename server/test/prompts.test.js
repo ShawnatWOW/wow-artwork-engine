@@ -505,3 +505,47 @@ test('composeSpectacularMotionPrompt wraps ANY story in the fixed contract, rule
   assert.match(p, /every pixel is alive/);
   assert.match(p, /deep distance up to the frame plane/);
 });
+
+// Review 2026-11-27, design 667: the style card's cast said "a mid-sized hawk
+// cast in swirling red and blue paint"; the colour rule painted that design in
+// red and GREEN; the motion prompt still said "red and blue paint" — and a
+// video model that follows the words repainted the hawk blue.
+test('motion prompt names the colours the design was painted in, not the style card\'s example colours', async () => {
+  const { recolorPhrase, castForScene, paletteFor, colorName } = await import('../src/services/generation/prompts.js');
+  const pair = ['scarlet red', 'bright green'];
+  assert.equal(recolorPhrase('a mid-sized hawk cast in swirling red and blue paint', pair), 'a mid-sized hawk cast in swirling scarlet red and bright green paint');
+  assert.equal(recolorPhrase('A red, green and blue serpent', pair), 'A scarlet red and bright green serpent');
+  assert.equal(recolorPhrase('an orange cat', pair), 'a scarlet red and bright green cat');          // the article follows the new word
+  assert.equal(recolorPhrase('a blue heron', ['emerald green', 'indigo']), 'an emerald green and indigo heron');
+  // Not colours: a species name, a material, a gem used as a noun, black and white.
+  for (const keep of ['a swooping red-tailed hawk', 'a hare cast in molten chrome', 'a luminous emerald tree frog', 'a great white bear', 'a galloping black stallion']) {
+    assert.equal(recolorPhrase(keep, pair), keep);
+  }
+
+  const look = {
+    key: 'clash', style: 'explosive colour clash', signature: ['thick glossy paint'], colorRule: 'two flat colours per scene',
+    palette: ['#E3262B', '#2E9E3A', '#1E55D6', '#F2B134'],
+    cast: { keeper: 'a bull dipped in red and blue gloss', hero: 'a mid-sized hawk cast in swirling red and blue paint', companion: 'a hare of yellow paint' },
+  };
+  for (const option of [1, 2, 3]) {
+    const scene = paletteFor(look, option).map(colorName).join(' and ');
+    const still = buildStillPrompt({ style: 'eon_connected', specKey: 'eon_connected_3pod', option, weekOf: '2026-11-23', look });
+    const motion = buildMotionPrompt({ style: 'eon_connected', specKey: 'eon_connected_3pod', option, weekOf: '2026-11-23', look });
+    // The painter is told this scene's two colours…
+    assert.ok(still.includes(`this scene uses only ${scene}, nothing else`), still);
+    // …and the motion prompt describes the hawk in exactly those, never the card's.
+    assert.ok(motion.includes(`a mid-sized hawk cast in swirling ${scene} paint`), motion);
+    assert.ok(!/red and blue paint/.test(motion), motion);
+    // The single-pillar and spectacular prompts too.
+    for (const [style, specKey] of [['eon_single', 'eon_single_pod'], ['frame_break', 'spectacular_wow1_8']]) {
+      const m = buildMotionPrompt({ style, specKey, option, weekOf: '2026-11-23', look });
+      assert.ok(!/red and blue (paint|gloss)/.test(m), `${style}: ${m}`);
+    }
+  }
+  // The still prompt is unchanged by this (the lock already wins there).
+  assert.ok(buildStillPrompt({ style: 'eon_connected', specKey: 'eon_connected_3pod', option: 1, weekOf: '2026-11-23', look }).includes('a mid-sized hawk cast in swirling red and blue paint'));
+  // Looks without a per-scene colour limit are untouched: house looks, a free palette.
+  assert.equal(castForScene({ cast: { hero: 'a scarlet turbo roadster' } }, 1).cast.hero, 'a scarlet turbo roadster');
+  const free = { ...look, colorRule: 'any saturated colours' };
+  assert.equal(castForScene(free, 1), free);
+});

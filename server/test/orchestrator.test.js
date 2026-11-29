@@ -851,3 +851,102 @@ test('letterboxed + drifted model output ships edge-to-edge at spec (no bars, no
     await rm(base, { recursive: true, force: true });
   }
 });
+
+// --- Frame check (review 2026-11-27) -----------------------------------------
+// Three of the six framed spectacular renders after the 2026-10-27 edge fix
+// came back "BLACK BARS — do not send" at $16.22 each; two started from a
+// still whose frame was painted as a picture on a wall / a shadow box. The
+// frame is now judged before the motion spend.
+const badFrame = async () => ({ ok: false, reason: 'the painted frame is not a clean border: test wall', problems: ['test wall'], thickness: {} });
+const goodFrame = async () => ({ ok: true, reason: null, problems: [], thickness: {} });
+
+test('frame check: a framed still with a bad frame is REFUSED before the motion spend', async (t) => {
+  if (!(await hasFfmpeg())) return t.skip('ffmpeg not installed');
+  const { base, repo, store } = await harness();
+  const qaModule = await import('../src/services/qa.js');
+  let spent = 0;
+  const live = { mode: 'live', still: stillProvider, motion: { model: 'boom', generate: async () => { spent += 1; throw new Error('should not spend'); } } };
+  try {
+    const spectacularOnly = SURFACES.filter((s) => s.key === 'spectacular');
+    // Option 1 is the framed track. Generated on fixtures (no note yet) — the
+    // case of a still that predates the gate.
+    const { runId } = await runWeek({ weekOf: '2026-11-23', triggeredBy: 'test', deps: { repo, store, providers, surfaces: spectacularOnly, optionsPerSurface: 1, duration: 1 } });
+    const [still] = await repo.listArtworks(runId);
+    assert.ok(isFramedPrompt(still.prompt), 'option 1 is the framed track');
+    assert.equal(still.error, null);
+    await repo.updateArtwork(still.id, { status: 'approved' });
+
+    const summary = await animateRun({ runId, deps: { repo, store, providers: live, qa: { ...qaModule, frameGate: badFrame }, duration: 1 } });
+    assert.equal(spent, 0, 'the video model was never called');
+    assert.equal(summary.counts.failed, 1);
+    assert.equal((await repo.listArtworks(runId)).filter((a) => a.stage === 'motion').length, 0);
+    const refused = await repo.getArtwork(still.id);
+    assert.match(refused.error, /^frame: /);
+    assert.match(refused.error, /nothing was charged/);
+    // The dashboard paints errors matching /no video/ as a hard (red) note.
+    assert.match(refused.error, /no video/);
+
+    // A still carrying the frame note is skipped by the bulk "Make videos"
+    // (it is not a "qa:" advisory) — no second attempt, no spend.
+    const again = await animateRun({ runId, deps: { repo, store, providers: live, qa: { ...qaModule, frameGate: badFrame }, duration: 1 } });
+    assert.equal(again.counts.failed + again.counts.ready + again.counts.blocked, 0);
+    assert.equal(spent, 0);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('frame check: borderless designs and fixture runs are never judged', async (t) => {
+  if (!(await hasFfmpeg())) return t.skip('ffmpeg not installed');
+  const { base, repo, store } = await harness();
+  const qaModule = await import('../src/services/qa.js');
+  let judged = 0;
+  const counting = { ...qaModule, frameGate: async () => { judged += 1; return badFrame(); } };
+  try {
+    const spectacularOnly = SURFACES.filter((s) => s.key === 'spectacular');
+    const { runId } = await runWeek({ weekOf: '2026-11-23', triggeredBy: 'test', deps: { repo, store, providers, qa: counting, surfaces: spectacularOnly, optionsPerSurface: 3, duration: 1 } });
+    const stills = (await repo.listArtworks(runId)).filter((a) => a.stage === 'still');
+    assert.equal(stills.length, 3);
+    assert.equal(judged, 0, 'fixture stills have no painted frame to judge');
+    for (const s of stills) await repo.updateArtwork(s.id, { status: 'approved' });
+    // Fixture mode: every design animates, the framed one included.
+    const summary = await animateRun({ runId, deps: { repo, store, providers, qa: counting, duration: 1 } });
+    assert.equal(summary.counts.ready, 3);
+    assert.equal(judged, 0);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('frame check: a LIVE framed still with a bad frame is flagged on its card at design time; a good one is not', async (t) => {
+  if (!(await hasFfmpeg())) return t.skip('ffmpeg not installed');
+  const qaModule = await import('../src/services/qa.js');
+  // A stand-in live painter: fixture pixels, a live model name (so the row is
+  // treated as a paid still).
+  const livePainter = { model: 'seedream-v4@fal', async generate(o) { return { ...(await stillProvider.generate(o)), model: 'seedream-v4@fal' }; } };
+  const liveProviders = { mode: 'live', still: livePainter, stillFramed: livePainter, motion: motionProvider };
+  const spectacularOnly = SURFACES.filter((s) => s.key === 'spectacular');
+  for (const [gate, expectNote] of [[badFrame, true], [goodFrame, false]]) {
+    const { base, repo, store } = await harness();
+    const seen = [];
+    const qa = { ...qaModule, frameGate: async (p) => { seen.push(p); return gate(); } };
+    try {
+      const { runId } = await runWeek({ weekOf: '2026-11-23', triggeredBy: 'test', deps: { repo, store, providers: liveProviders, qa, surfaces: spectacularOnly, optionsPerSurface: 3, duration: 1 } });
+      const stills = (await repo.listArtworks(runId)).filter((a) => a.stage === 'still');
+      const framedStills = stills.filter((s) => isFramedPrompt(s.prompt));
+      assert.equal(framedStills.length, 1, 'exactly one framed design per sign');
+      assert.equal(seen.length, 1, 'only the framed design is judged');
+      const [f] = framedStills;
+      assert.equal(f.status, 'ready', 'the design stays visible either way');
+      if (expectNote) {
+        assert.match(f.error, /^frame: /);
+        assert.match(f.error, /no video will be made/);
+      } else {
+        assert.ok(!/frame:/.test(f.error || ''));
+      }
+      for (const s of stills.filter((x) => !isFramedPrompt(x.prompt))) assert.ok(!/frame:/.test(s.error || ''));
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  }
+});

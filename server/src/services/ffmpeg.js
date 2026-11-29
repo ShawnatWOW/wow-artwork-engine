@@ -320,6 +320,9 @@ export function sampleFrameRate(durationS, sampleFps = 2, minFrames = 8) {
  *     the rest) still shows on the sign for those seconds.
  *   mode 'union' — the largest content area seen in any frame (the old
  *     cropdetect reset=0 behaviour; blind to moving bars).
+ *   mode 'median' — the typical frame, per edge. For FRAMED designs only
+ *     (bars.js FRAMED_MODE): beside a black painted frame, one dark moment in
+ *     the scene must not read as a bar.
  * `limit` is the per-row mean luma at or below which a row/column is dark.
  * 24 = pure black as the renders carry it (video black measures 16-17 after
  * the model, Topaz and scaling); night-scene edges measure 37+ and are NOT
@@ -349,6 +352,7 @@ export async function detectContentBox(input, { limit = 24, sampleFps = 2, mode 
   if (!matches.length || !W || !H) return empty;
   const agg = { top: 0, bottom: 0, left: 0, right: 0 };
   const framesWithBar = { top: 0, bottom: 0, left: 0, right: 0 };
+  const perFrame = { top: [], bottom: [], left: [], right: [] };
   let frames = 0;
   for (const m of matches) {
     const [, w, h, x, y] = m.map(Number);
@@ -357,10 +361,19 @@ export async function detectContentBox(input, { limit = 24, sampleFps = 2, mode 
     const t = { top: y, bottom: Math.max(0, H - y - h), left: x, right: Math.max(0, W - x - w) };
     for (const e of ['top', 'bottom', 'left', 'right']) {
       if (t[e] > 0) framesWithBar[e] += 1;
+      perFrame[e].push(t[e]);
       agg[e] = mode === 'union' ? (frames === 1 ? t[e] : Math.min(agg[e], t[e])) : Math.max(agg[e], t[e]);
     }
   }
   if (!frames) return empty;
+  // 'median': the typical frame, per edge (lower middle on an even count) —
+  // for framed designs, where one dark moment must not read as a bar (bars.js).
+  if (mode === 'median') {
+    for (const e of ['top', 'bottom', 'left', 'right']) {
+      const sorted = perFrame[e].sort((a, b) => a - b);
+      agg[e] = sorted[Math.floor((sorted.length - 1) / 2)];
+    }
+  }
   const thickness = agg;
   const any = thickness.top || thickness.bottom || thickness.left || thickness.right;
   const box = any
@@ -504,6 +517,27 @@ export async function padToAspect({ input, output, width, height, aspect }) {
 }
 
 /**
+ * Letterbox a still into `aspect` for the video model, measured off the
+ * FILE — never off the row's nominal size (review 2026-11-27).
+ *
+ * The row stores the size the engine ASKED for (4096x1132, 4096x1638); GPT
+ * Image paints 3840 wide (3840x1060, 3840x1520). Padding with the row's
+ * numbers built a 4096-wide canvas and dropped the 3840-wide picture at
+ * x=0: a 256px black column down the right (6.25% of the width) and 72-116px
+ * more black below than above. Every GPT-painted design since the painter
+ * switch (2026-09-15) went to the video model like that — the "L shape black
+ * box" Jeff reported on 2026-10-21 and the bottom/right lines of 2026-10-27,
+ * which the bar-stripping passes then chased after the render.
+ * @returns {Promise<{ output, width, height, x, y, art: { width, height } }>}
+ */
+export async function letterboxReference({ input, output, aspect }) {
+  const art = await probe(input);
+  if (!art.width || !art.height) throw new Error('letterboxReference: could not read the still\'s size');
+  const padded = await padToAspect({ input, output, width: art.width, height: art.height, aspect });
+  return { ...padded, art: { width: art.width, height: art.height } };
+}
+
+/**
  * Centre-crop a STILL to a wanted aspect (GPT Image 2.5 caps custom sizes
  * at 3:1; the spectacular is 3.62:1). Returns the input untouched when the
  * aspect already matches within tolerance. Uses computeBarCrop's geometry —
@@ -602,4 +636,4 @@ export default {
   extractFrameAt,
   imageSimilarity,
   computePadCanvas,
-  padToAspect, cropStillToAspect };
+  padToAspect, letterboxReference, cropStillToAspect };
