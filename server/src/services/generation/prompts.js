@@ -608,19 +608,83 @@ const hasLock = (s) => Boolean(s?.signature?.length || s?.backdrop || s?.colorRu
 // How many colours the colour rule allows per scene ("two flat colours…"),
 // or null when it doesn't say. Listing the whole palette next to a "two
 // colours" rule made the model use all five at once (live, 2026-09-15).
+//
+// THE COUNT LEADS THE RULE (style review 2026-11-29). The analyst is told to
+// START the rule with the count, and this used to take the first number word
+// ANYWHERE in it. Live misreads: "muted and grayscale tones with one accent
+// color" → one colour, so each design was told "only dark grey" or "only
+// crimson pink" (Surreal Collage: all-grey or all-pink, never grey with a red
+// accent); "many vivid colors shared in one frame" → one colour for a
+// many-colour look. A number further in is describing something else.
 const COLOR_COUNT = { one: 1, two: 2, three: 3, four: 4, 1: 1, 2: 2, 3: 3, 4: 4 };
+const COUNT_LEAD = /^\s*(?:(?:exactly|only|just|strictly|always|about|around|roughly|at most|up to|no more than|a maximum of|maximum of|maximum|max)\s+)*(one|two|three|four|[1-4])\b/i;
+// "…with one accent colour", "a pop of red": a base plus an accent, never a one-colour scene.
+const ACCENT_RULE = /\b(accents?|pop of|splash of|touch of|hint of|dash of)\b/i;
 export function colorCountOf(rule = '') {
-  const m = /\b(one|two|three|four|[1-4])\b/i.exec(String(rule));
-  return m ? COLOR_COUNT[m[1].toLowerCase()] : null;
+  const m = COUNT_LEAD.exec(String(rule));
+  const n = m ? COLOR_COUNT[m[1].toLowerCase()] : null;
+  return n === 1 && ACCENT_RULE.test(String(rule)) ? null : n;
 }
+// Palette entries the painter would be told by the same name are one colour
+// to it — "only light grey and light grey" (B&W, option 3) is one colour.
+const distinctByName = (pal) => {
+  const seen = new Set();
+  return pal.filter((c) => { const n = colorName(c); if (seen.has(n)) return false; seen.add(n); return true; });
+};
 /** The palette a design gets: the rule's count of colours, rotated by option so siblings differ. Pure. */
 export function paletteFor(s, option = 1) {
-  const pal = s?.palette || [];
+  const pal = distinctByName(s?.palette || []);
   if (!pal.length) return [];
   const n = colorCountOf(s.colorRule);
   if (!n || n >= pal.length) return pal.slice(0, 5);
   const start = ((option ?? 1) - 1) % pal.length;
   return Array.from({ length: n }, (_, i) => pal[(start + i) % pal.length]);
+}
+// Colours a rule can name outright ("two colors: black and white only").
+const RULE_COLOUR = /\b(red|orange|yellow|green|blue|purple|violet|pink|magenta|cyan|teal|turquoise|indigo|crimson|scarlet|black|white|gr[ae]y|gold|golden|silver|copper|bronze|brown|beige|cream|ivory|amber|ochre|olive|navy|cobalt|emerald|ruby|lavender|peach|coral|maroon|burgundy|charcoal|khaki|rust|terracotta|mustard|aqua|azure|fuchsia|mauve|sepia)s?\b/gi;
+const namedInRule = (rule) => new Set((String(rule || '').match(RULE_COLOUR) || []).map((w) => w.toLowerCase().replace(/s$/, ''))).size;
+// How strongly coloured a palette entry is, 0 (grey) to 1 (pure hue).
+const chromaOf = (hex) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return 0;
+  const v = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255);
+  return Math.max(...v) - Math.min(...v);
+};
+/**
+ * The colours ONE design is told to use, and how (style review 2026-11-29).
+ *   limited — the rule counts fewer colours than the palette holds and names
+ *             none itself: the palette is rotated by option so siblings differ
+ *             ("this scene uses only X and Y") — the original behaviour.
+ *   named   — the rule counts AND names its colours ("two colors: black and
+ *             white only", "four dominant hues: copper and red with turquoise
+ *             and gold accents"): the rule is the whole instruction. Rotating
+ *             the palette under it gave B&W a design with no black, and the
+ *             red-fabric look "scarlet red and light grey".
+ *   accent  — a base with one accent colour: the strongest palette colour is
+ *             the accent, the rest are the picture.
+ *   free    — no count: the palette is listed.
+ * Pure; exported for tests.
+ */
+export function sceneColours(s, option = 1) {
+  const rule = String(s?.colorRule || '');
+  const pal = distinctByName(s?.palette || []);
+  const n = colorCountOf(rule);
+  if (n && namedInRule(rule) >= n) return { mode: 'named', names: [] };
+  if (n && n < pal.length) return { mode: 'limited', names: paletteFor(s, option).map(colorName) };
+  const names = pal.slice(0, 5).map(colorName);
+  if (!n && ACCENT_RULE.test(rule) && pal.length > 1) {
+    const ranked = [...pal.slice(0, 5)].sort((a, b) => chromaOf(b) - chromaOf(a));
+    // A real accent stands clear of everything else in the palette.
+    if (chromaOf(ranked[0]) >= 0.25 && chromaOf(ranked[0]) - chromaOf(ranked[1]) >= 0.15) {
+      const accent = colorName(ranked[0]);
+      return { mode: 'accent', names: names.filter((x) => x !== accent), accent };
+    }
+  }
+  // A palette with nothing vivid in it is a muted look — say so, or the
+  // scene boilerplate ("blooms of saturated color") wins (Organic tree
+  // demons: dusty pink and bark brown painted as fiery orange).
+  const muted = pal.length > 0 && pal.slice(0, 5).every((c) => chromaOf(c) < 0.4);
+  return { mode: 'free', names, muted };
 }
 // A hex colour as the model reads it best: a plain name (hex codes were half-
 // ignored live, 2026-09-15 — "exactly #F2B134 and #F23005" still painted five
@@ -641,11 +705,49 @@ export function colorName(hex) {
   let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   h = (h * 60 + 360) % 360;
   const sat = d / (1 - Math.abs(2 * l - 1));
+  const earth = earthName(h, sat, l);
+  if (earth) return earth;
   let name = HUE_NAMES.reduce((best, [deg, n]) => (Math.abs(deg - h) < Math.abs(best[0] - h) ? [deg, n] : best), HUE_NAMES[0])[1];
   if (l < 0.3) name = `deep ${name}`;
   else if (l > 0.75) name = `pale ${name}`;
+  else if (sat < 0.2) name = `greyish ${name}`;
   else if (sat < 0.45) name = `muted ${name}`;
   return name;
+}
+// EARTH TONES (style review 2026-11-29). A warm colour that is dark, pale or
+// low in chroma is not a kind of orange: beige #D9C4AA was named "pale bright
+// orange", bark brown #735F4D "muted bright orange", dark brown #4B302F "deep
+// scarlet red" — and the painter obeys the name, so a dusty pink-and-bark
+// look ("Organic tree demons") was painted fiery orange. These are the words
+// a painter uses for them. Vivid colours never reach this table: it returns
+// null and the hue name above stands, exactly as before.
+function earthName(h, sat, l) {
+  const red = h >= 345 || h < 12;
+  const orange = h >= 12 && h < 38;
+  const yellow = h >= 38 && h < 70;
+  if (!red && !orange && !yellow) return null;
+  if (l < 0.3) {
+    if (orange) return 'dark brown';
+    if (red) return sat < 0.4 ? 'dark brown' : null;
+    return sat < 0.6 ? 'dark olive brown' : null;
+  }
+  if (l > 0.75) {
+    if (sat < 0.2) return 'warm off-white';
+    if (red) return 'blush pink';
+    if (l > 0.86) return sat < 0.75 ? 'cream' : null;
+    if (orange) return sat < 0.5 ? 'beige' : 'pale peach';
+    return sat < 0.5 ? 'pale sand' : null;
+  }
+  if (sat < 0.2) return l < 0.55 ? 'taupe' : 'warm grey';
+  if (red) {
+    if (sat < 0.45) return l < 0.55 ? 'muted brick red' : 'dusty rose';
+    return l < 0.42 && sat < 0.8 ? 'brick red' : null;
+  }
+  if (orange) {
+    if (l < 0.42) return sat < 0.5 ? 'brown' : (sat < 0.8 ? 'rust brown' : null);
+    return sat < 0.5 ? (l < 0.55 ? 'brown' : 'tan') : null;
+  }
+  return sat < 0.5 ? (l < 0.55 ? 'olive khaki' : 'sand') : null;
 }
 // SCENE COLOURS IN THE CAST (review 2026-11-27, design 667). A style card's
 // cast phrases name their own colours — "a mid-sized hawk cast in swirling
@@ -685,9 +787,12 @@ export function recolorPhrase(phrase, names) {
  */
 export function castForScene(s, option = 1) {
   if (!s?.cast || !hasLock(s) || !s.colorRule) return s;
-  const n = colorCountOf(s.colorRule);
-  if (!n || n >= (s.palette || []).length) return s;
-  const names = paletteFor(s, option).map(colorName);
+  // Only a rotated palette changes what the cast was painted in; a rule that
+  // names its own colours, an accent look and a free palette leave the
+  // analyst's cast phrases as written.
+  const scene = sceneColours(s, option);
+  if (scene.mode !== 'limited') return s;
+  const { names } = scene;
   if (!names.length) return s;
   const cast = Object.fromEntries(Object.entries(s.cast).map(([k, v]) => [k, typeof v === 'string' ? recolorPhrase(v, names) : v]));
   return { ...s, cast };
@@ -699,14 +804,19 @@ const styleLock = (s, option = 1) => {
   if (s.subjectCount === 1 || s.subjectCount === 2) rules.push(`exactly ${s.subjectCount === 1 ? 'one living subject' : 'two living subjects'} in the frame, never a crowd of creatures`);
   if (s.backdrop) rules.push(`the backdrop is ${s.backdrop}`);
   if (s.colorRule) {
-    const pal = paletteFor(s, option);
-    const n = colorCountOf(s.colorRule);
-    const named = pal.map(colorName);
-    rules.push(`colour: ${s.colorRule}${named.length
-      ? (n && n < (s.palette || []).length
-        ? ` — this scene uses only ${named.join(' and ')}, nothing else`
-        : ` — ${named.join(', ')}`)
-      : ''}`);
+    const c = sceneColours(s, option);
+    const list = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(''));
+    let tail = '';
+    if (c.mode === 'named') tail = ' — only the colours this rule names, nothing else';
+    else if (c.mode === 'limited' && c.names.length) tail = ` — this scene uses only ${c.names.join(' and ')}, nothing else`;
+    else if (c.mode === 'accent') {
+      tail = ` — the picture is ${list(c.names)}, with ${c.accent} as its one accent colour: ` +
+        `a small, deliberate touch, never the background and never a wash over the scene`;
+    } else if (c.names.length) {
+      tail = ` — ${c.names.join(', ')}` +
+        (c.muted ? ' — a soft, low-saturation palette: nothing vivid, neon or glowing anywhere in the picture' : '');
+    }
+    rules.push(`colour: ${s.colorRule}${tail}`);
   }
   return `These rules define the look and override any other direction here: ${rules.join('; ')}. ` +
     `Every character, surface and background element is rendered with exactly this treatment — nothing in the scene escapes it. `;
@@ -746,14 +856,101 @@ const limitedSubjects = (s) => hasLock(s) && (s.subjectCount === 1 || s.subjectC
 // creature is formed entirely out of it. Written right after the lock so it
 // outranks the composition boilerplate.
 export const isMaterial = (s) => hasLock(s) && s.sceneMode === 'material' && Boolean(s.material);
-const materialLead = (s) => (isMaterial(s)
-  ? `The entire picture is ${s.material}, edge to edge: every form in it is ${s.material} itself — ` +
-    `sculpted, heaped, colliding, splashing and dripping — and the SURFACE of the ${s.material} is the ` +
-    `subject of the picture: thick viscous ridges, wet glossy sheen, deep folds, heavy strands and fine ` +
-    `splash tendrils frozen mid-air, in ultra-macro detail. Any creature in the picture is formed entirely ` +
-    `out of ${s.material}, not wearing it — its body IS the substance, with no fur, skin, scales, feathers ` +
-    `or fabric anywhere. Far more of the frame is given to the substance and its texture than to any figure. `
-  : '');
+// WHAT KIND OF MATERIAL (style review 2026-11-29). The material clauses were
+// written for the first material look — wet paint — and every later one
+// inherited its words: matte marble serpents were told to be "splashing and
+// dripping" with a "wet glossy sheen" and "airborne droplets", and came out
+// as splashing milk; red silk and woven roots got the same. The substance
+// now gets the words of its own kind. `liquid` is the original wording,
+// byte for byte, so the paint looks are unchanged. First match wins, so
+// "molten chrome" is a liquid and "marble" is stone.
+const MATERIAL_KINDS = [
+  {
+    kind: 'liquid',
+    test: /\b(paint|liquid|ink|water|milk|honey|lava|molten|melted|melting|oil|syrup|slime|goo|mud|wine|mercury)\b/i,
+    forms: 'sculpted, heaped, colliding, splashing and dripping',
+    surface: 'thick viscous ridges, wet glossy sheen, deep folds, heavy strands and fine splash tendrils frozen mid-air',
+    bare: 'no fur, skin, scales, feathers or fabric',
+    merged: 'half-dissolved back into',
+    moves: 'heaves, flows, splashes and churns everywhere — thick surges, whipping strands, airborne droplets',
+  },
+  {
+    kind: 'cloth',
+    test: /\b(fabric|silk|satin|velvet|cloth|textile|ribbons?|lace|tulle|chiffon|linen|yarn|threads?|wool|felt|paper|tissue)\b/i,
+    forms: 'draped, folded, gathered, billowing and unfurling',
+    surface: 'sweeping folds, fine weave, soft creases, translucent layers and trailing edges caught mid-air',
+    bare: 'no fur, skin, scales or feathers',
+    merged: 'half-unfurled back into',
+    moves: 'billows, ripples, unfurls and streams everywhere — great sweeping folds, whipping ribbons, trailing edges',
+  },
+  {
+    kind: 'stone',
+    test: /\b(stone|marble|rock|granite|concrete|ceramic|porcelain|clay|plaster|sculptures?|statues?|bone|terracotta)\b/i,
+    forms: 'carved, coiled, stacked, interlocked and massed',
+    surface: 'carved contours, crisp chiselled edges, fine surface grain and deep shadowed hollows',
+    bare: 'no fur, skin, scales, feathers or fabric',
+    merged: 'still half-embedded in',
+    moves: 'shifts, uncoils, slides and turns everywhere — heavy masses moving, edges catching the light, fine dust drifting',
+  },
+  {
+    kind: 'hard',
+    test: /\b(glass|crystals?|metal|chrome|bronze|steel|iron|copper|ice|gems?|jewels?|plastic|enamel|resin|mirror)\b/i,
+    forms: 'cast, faceted, stacked, interlocked and massed',
+    surface: 'smooth planes, crisp edges, sharp reflections and deep refractions',
+    bare: 'no fur, skin, scales, feathers or fabric',
+    merged: 'still half-fused into',
+    moves: 'turns, slides, tilts and glints everywhere — great masses rotating, edges flashing, fine shards drifting',
+  },
+  {
+    kind: 'growth',
+    test: /\b(roots?|bark|wood|wooden|branch(?:es)?|vines?|moss|leaves|foliage|flowers?|petals?|coral|fung(?:us|i)|mushrooms?|feathers?|fur|hair|thorns?|grass)\b/i,
+    forms: 'woven, twisted, knotted, branching and overgrown',
+    surface: 'gnarled ridges, deep furrows, fine fibres, tangled strands and curling tendrils',
+    bare: 'no skin, scales or fabric',
+    merged: 'still half-grown into',
+    moves: 'twists, creeps, uncoils and reaches everywhere — thick limbs writhing, tendrils whipping, loose fragments drifting',
+  },
+  {
+    kind: 'grain',
+    test: /\b(sand|dust|powder|glitter|salt|ash|sugar|gravel|pebbles|beads|confetti)\b/i,
+    forms: 'heaped, poured, drifted, sifted and scattered',
+    surface: 'fine grains, soft ridges, crisp wind-cut edges and loose trails hanging in the air',
+    bare: 'no fur, skin, scales, feathers or fabric',
+    merged: 'half-crumbled back into',
+    moves: 'pours, drifts, cascades and swirls everywhere — heavy slides, whipping plumes, airborne grains',
+  },
+  {
+    kind: 'vapour',
+    test: /\b(smoke|mist|fog|clouds?|vapou?r|steam|fire|flames?|light|neon|plasma|aurora)\b/i,
+    forms: 'billowing, coiling, gathering, thinning and dispersing',
+    surface: 'dense plumes, soft edges, layered veils and fine wisps',
+    bare: 'no fur, skin, scales, feathers or fabric',
+    merged: 'half-dispersed back into',
+    moves: 'billows, coils, streams and churns everywhere — thick plumes, whipping wisps, drifting motes',
+  },
+];
+// A substance none of the kinds recognise: words that fit anything solid.
+const MATERIAL_ANY = {
+  kind: 'any',
+  forms: 'shaped, layered, gathered, interlocked and massed',
+  surface: 'bold contours, fine surface detail, deep folds and loose fragments in the air',
+  bare: 'nothing else covering it',
+  merged: 'still half-merged into',
+  moves: 'shifts, turns, surges and streams everywhere — great masses moving, whipping strands, loose fragments in the air',
+};
+/** Which kind of substance a material look is made of. Pure; exported for tests. */
+export function materialKind(material = '') {
+  return MATERIAL_KINDS.find((k) => k.test.test(String(material))) ?? MATERIAL_ANY;
+}
+const materialLead = (s) => {
+  if (!isMaterial(s)) return '';
+  const k = materialKind(s.material);
+  return `The entire picture is ${s.material}, edge to edge: every form in it is ${s.material} itself — ` +
+    `${k.forms} — and the SURFACE of the ${s.material} is the ` +
+    `subject of the picture: ${k.surface}, in ultra-macro detail. Any creature in the picture is formed entirely ` +
+    `out of ${s.material}, not wearing it — its body IS the substance, with ${k.bare} anywhere. ` +
+    `Far more of the frame is given to the substance and its texture than to any figure. `;
+};
 /** The creatures a spectacular design actually shows for this look. Pure; exported for tests. */
 export function subjectsFor(s) {
   if (!s?.cast) return [];
@@ -761,14 +958,18 @@ export function subjectsFor(s) {
   return castList(s);
 }
 // "The scene is home to an ensemble…" or, for a limited look, exactly N.
+// ("…the backdrop and the paint" and "the treatment itself flows, splashes
+// and churns" below were the same paint wording reaching looks that are not
+// paint at all — a glossy pop-art look came out as liquid swirls. A look
+// that is not a material look now gets words with no substance in them.)
 const ensembleFor = (s, cast) => (isMaterial(s)
   ? (limitedSubjects(s)
-    ? `Rising out of the ${s.material} ${s.subjectCount === 1 ? 'is one form' : 'are two forms'}, themselves made of it: ${cast} — ${s.subjectCount === 1 ? 'the only figure' : 'the only figures'} in the picture, huge in frame and half-dissolved back into the substance. `
-    : `Rising out of the ${s.material}, themselves made of it, are ${cast} — each half-dissolved back into the substance. `)
+    ? `Rising out of the ${s.material} ${s.subjectCount === 1 ? 'is one form' : 'are two forms'}, themselves made of it: ${cast} — ${s.subjectCount === 1 ? 'the only figure' : 'the only figures'} in the picture, huge in frame and ${materialKind(s.material).merged} the substance. `
+    : `Rising out of the ${s.material}, themselves made of it, are ${cast} — each ${materialKind(s.material).merged} the substance. `)
   : limitedSubjects(s)
   ? (s.subjectCount === 1
-    ? `The picture has exactly one living subject: ${cast} — colossal in frame, filling most of the height; it is the only creature anywhere in the picture, and the rest of the frame is the backdrop and the paint. `
-    : `The picture has exactly two living subjects: ${cast} — both huge in frame, filling most of the height; they are the only creatures anywhere in the picture, and the rest of the frame is the backdrop and the paint. `)
+    ? `The picture has exactly one living subject: ${cast} — colossal in frame, filling most of the height; it is the only creature anywhere in the picture, and the rest of the frame is the backdrop and this look's own treatment. `
+    : `The picture has exactly two living subjects: ${cast} — both huge in frame, filling most of the height; they are the only creatures anywhere in the picture, and the rest of the frame is the backdrop and this look's own treatment. `)
   : `The scene is home to an ensemble of characters: ${cast}. `);
 // The opening beat for a limited look (the ensemble's three-position opening
 // and the arcs assume three characters).
@@ -782,10 +983,20 @@ const limitedOpening = (s, option) => {
     `${s.cast.hero} streaks in from the far ${far} edge — the two about to collide, the whole picture already surging. `;
 };
 const poiseFor = (s) => (isMaterial(s)
-  ? `The picture is visibly mid-motion: the ${s.material} itself heaves, flows, splashes and churns everywhere — thick surges, whipping strands, airborne droplets — with unmistakable momentum. `
+  ? `The picture is visibly mid-motion: the ${s.material} itself ${materialKind(s.material).moves} — with unmistakable momentum. `
   : limitedSubjects(s)
-    ? 'The picture is visibly mid-motion: the treatment itself flows, splashes and churns, each subject caught mid-stride, colossal in frame, with unmistakable momentum. '
-    : `${CAST_POISE} `);
+    ? 'The picture is visibly mid-motion: the treatment itself is in motion everywhere — flowing, streaming and swirling — each subject caught mid-stride, colossal in frame, with unmistakable momentum. '
+    : `${calm(s, CAST_POISE)} `);
+// A MUTED look keeps its own colours through the energy boilerplate (style
+// review 2026-11-29): "explosive blooms of saturated color" is right for the
+// house looks and wrong for a palette with nothing vivid in it.
+const mutedLook = (s) => hasLock(s) && sceneColours(s).muted === true;
+const calm = (s, text) => (mutedLook(s)
+  ? text
+    .replace(/explosive blooms of saturated color detonate/g, 'soft blooms of this look\'s own muted colour drift')
+    .replace('glowing with rich saturated color', 'steeped in this look\'s own soft, muted colour')
+    .replace('kaleidoscopic shockwaves', 'shockwaves')
+  : text);
 
 // Energy clause for standalone stills — the subject should feel alive even as
 // a still frame. (Kept off the connected master, whose environment must stay
@@ -941,7 +1152,7 @@ export function buildStillPrompt({ style, specKey, option, weekOf, look }) {
   return `A tall vertical scene. Style: ${s.style}. ${styleLock(s, option)}${materialLead(s)}` +
     `The single hero subject is ${s.cast.hero}, filling most of the frame height with a strong central focal point ` +
     `and bold silhouette, centred in the right four-fifths of the frame. ` +
-    `${WRAP_BAND_SINGLE} ${ENERGY} ${contrastFor(s)} ${SAFE}`;
+    `${WRAP_BAND_SINGLE} ${calm(s, ENERGY)} ${contrastFor(s)} ${SAFE}`;
 }
 
 /**
@@ -975,7 +1186,7 @@ export function buildClosingStillPrompt({ style, specKey, option, weekOf, look }
       : `Glowing scenery, drifting light and rich atmospheric color fill the space continuously all the way ` +
         `to its deep far end. `) +
     `${FRAME_CONTAINMENT} ` +
-    `${limitedSubjects(f) ? poiseFor(f) : `${CAST_ENERGY} `}${contrastFor(f)} ${SAFE}`;
+    `${limitedSubjects(f) ? poiseFor(f) : `${calm(f, CAST_ENERGY)} `}${contrastFor(f)} ${SAFE}`;
 }
 
 // The closing frame for a limited look (the arcs' finales name all three).
@@ -1037,6 +1248,26 @@ const CAMERA_LOCK =
   'Fixed camera, locked-off shot: the camera holds fixed framing for the entire clip — ' +
   'no dolly, no push-in, no pull-back, no zoom, no pan, no reframing.';
 
+// THE REFERENCE'S MOVEMENT (style review 2026-11-29). A reference reel's
+// motion was measured and described on its style card ("fabric gently
+// ripples and flows", "splashes and paint collisions") and then never used:
+// every video moved by the house choreography alone. The KIND of movement
+// now reaches the motion prompt. Two limits, both deliberate:
+//  - Tempo stays the house's. These pieces are built on constant,
+//    high-energy motion (2026-08-15: "dull and lacks movement"), so a slow
+//    reel sets the character of the motion, not its speed.
+//  - A phrase about EDITING is dropped whole. "Rapid cuts", "zooms" and
+//    "transitions" describe how the reel was cut, and those words in a
+//    motion prompt are what made the video model cut and reframe (2026-08-14).
+const EDIT_WORDS = /\b(cuts?|cutting|transitions?|zooms?|zooming|pans?|panning|shots?|montage|edits?|editing|camera|jump|fades?|dissolves?|wipes?|frames?|framing)\b/i;
+/** The style card's movement as one motion-prompt sentence, or ''. Pure; exported for tests. */
+export function movementFor(s) {
+  const sig = String(s?.motionSignature || '').trim().replace(/[.\s]+$/, '');
+  if (!hasLock(s) || !sig || EDIT_WORDS.test(sig)) return '';
+  return `The movement has this look's own character — ${sig.charAt(0).toLowerCase()}${sig.slice(1)} — ` +
+    `carried at this piece's full energy: the same kind of motion, larger and never still. `;
+}
+
 /**
  * The motion prompt for one option — how the art moves within the frame.
  * @param {{ style, specKey, option, weekOf }} job
@@ -1051,7 +1282,7 @@ export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
   if (style === 'eon_connected') {
     const tr = travelFor(option);
     const acts = choreographyFor({ specKey, option, weekOf })(s.cast.hero, tr);
-    return `${CAMERA_LOCK} Choreographed whole-scene motion: ${acts}. ` +
+    return `${CAMERA_LOCK} Choreographed whole-scene motion: ${acts}. ${movementFor(s)}` +
       `The journey starts in the ${tr.start} third of the frame in the very first frame and finishes at the ` +
       `${tr.end} edge of the frame only in the final frame; the subject stays inside the frame and keeps ` +
       `fluid, continuous motion the whole time — it never stops or hovers in place, and the journey ` +
@@ -1068,7 +1299,7 @@ export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
     return buildSpectacularArcPrompt({ specKey, option, weekOf, framed: option === 1, look: s });
   }
   const solo = soloMotionFor({ specKey, option, weekOf })(s.cast.hero);
-  return `${CAMERA_LOCK} Vivid ambient motion: ${solo}. ` +
+  return `${CAMERA_LOCK} Vivid ambient motion: ${solo}. ${movementFor(s)}` +
     `${NO_SEAMS} Relentless, high-velocity, premium movement — never static, never jittery. ${CONSTANCY}`;
 }
 
@@ -1079,6 +1310,10 @@ export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
 const CONSTANCY_SPEC =
   'Saturation stays rich and maxed for the entire duration — colors may transform as the scene changes, ' +
   'but they never fade, wash out, or drift toward grey.';
+// A muted look (style review 2026-11-29): "rich and maxed" would repaint it.
+const CONSTANCY_MUTED =
+  'The colours stay exactly as they are in this picture for the entire duration — soft and muted, ' +
+  'never brightening, never turning vivid, never fading.';
 
 // The frame rule for both spectacular acts: fixed, flush, inviolable. Since
 // 2026-08-11 the delivered video carries NO composited plate (it buried the
@@ -1120,15 +1355,18 @@ const FRAME_MOTION_RULE =
  * Used by both the vision-directed story (director.js — written from the
  * actual generated still) and the template fallback below. Pure.
  */
-export function composeSpectacularMotionPrompt(story, { framed = true } = {}) {
+export function composeSpectacularMotionPrompt(story, { framed = true, look = null } = {}) {
   const s = String(story || '').trim();
+  // The look is optional (stored stories are re-wrapped without one); with it,
+  // a reference's own movement and a muted palette are honoured.
+  const constancy = mutedLook(look) ? CONSTANCY_MUTED : CONSTANCY_SPEC;
   const shared =
     `${CAMERA_LOCK} One single continuous take for the entire clip — no cuts, no shot changes, ` +
     `no new angles, no transitions of any kind, ever. ` +
     `The clip begins exactly on this picture's frozen moment and immediately moves AWAY from it — the ` +
     `story never returns to, recreates, or ends on the arrangement shown at the start; the final moment ` +
     `looks clearly different from the first. ` +
-    `${s}${s && !s.endsWith('.') ? '.' : ''} ` +
+    `${s}${s && !s.endsWith('.') ? '.' : ''} ${movementFor(look)}` +
     `Every character is in motion at every single moment of the clip — none of them ever stands still, ` +
     `poses, hovers or waits; even while one leads the action the others keep moving through the scene. ` +
     `The environment is a character too: the ENTIRE scene is in constant vigorous motion at all times — ` +
@@ -1151,7 +1389,7 @@ export function composeSpectacularMotionPrompt(story, { framed = true } = {}) {
       `within the picture, never clipped by the image's edge, never filling the whole screen. ` +
       margins +
       `${FRAME_MOTION_RULE} ` +
-      `Rapid, exciting, high-energy movement — never static, never jittery. ${CONSTANCY_SPEC}`;
+      `Rapid, exciting, high-energy movement — never static, never jittery. ${constancy}`;
   }
   // BORDERLESS track (Shawn, 2026-08-18): full-bleed cinematography — no frame
   // to protect, so characters may sweep in and out across the picture's edges
@@ -1167,7 +1405,7 @@ export function composeSpectacularMotionPrompt(story, { framed = true } = {}) {
     margins +
     `Maximum intensity: this is the most kinetic, most breathtaking version of this scene possible — ` +
     `relentless speed, dramatic near-misses, explosive turns, the whole world surging with the story. ` +
-    `Rapid, exciting, high-energy movement — never static, never jittery. ${CONSTANCY_SPEC}`;
+    `Rapid, exciting, high-energy movement — never static, never jittery. ${constancy}`;
 }
 
 export function buildSpectacularArcPrompt({ specKey, option, weekOf, framed = true, look } = {}) {
@@ -1195,7 +1433,7 @@ export function buildSpectacularArcPrompt({ specKey, option, weekOf, framed = tr
         `of the scene straight at ${keeper}, diving from the deep distance ${front}, the treatment surging ` +
         `in its wake, until the two meet in one decisive impact far from where it began — the whole ` +
         `picture erupting from the point of contact.`;
-    return composeSpectacularMotionPrompt(story, { framed });
+    return composeSpectacularMotionPrompt(story, { framed, look: f });
   }
   const story = `A chase with real stakes plays out across this one take: ${hero} flees across the full ` +
     `width of the scene with ${companion} in relentless pursuit — weaving through the painted scenery, ` +
@@ -1203,7 +1441,7 @@ export function buildSpectacularArcPrompt({ specKey, option, weekOf, framed = tr
     `— the whole environment surging in their wake, scenery bending and light churning wherever they pass — ` +
     `until the chase peaks at ${keeper}, where the pursuit ends in one decisive dramatic payoff far ` +
     `from where it began, and the whole world erupts with light.`;
-  return composeSpectacularMotionPrompt(story, { framed });
+  return composeSpectacularMotionPrompt(story, { framed, look: f });
 }
 
 /**
@@ -1243,7 +1481,8 @@ export function combineSpectacularActs(act1, act2) {
 
 export { CHOREOGRAPHIES, SOLO_MOTIONS, SPECTACULAR_FAMILIES, SPECTACULAR_ARCS, WILD_THEMES };
 export default {
-  colorCountOf, paletteFor, colorName, subjectsFor, isMaterial, recolorPhrase, castForScene,
+  colorCountOf, paletteFor, colorName, sceneColours, subjectsFor, isMaterial, materialKind, movementFor,
+  recolorPhrase, castForScene,
   buildStillPrompt, buildClosingStillPrompt, buildMotionPrompt, buildSpectacularArcPrompt,
   composeSpectacularMotionPrompt, buildSpectacularAct, combineSpectacularActs, sanitizeMotionPrompt,
   travelFor, choreographyFor, soloMotionFor, arcFor, SPECTACULAR_FAMILIES,

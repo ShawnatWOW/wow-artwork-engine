@@ -157,7 +157,7 @@ test('toLook / isComplete: a row needs a sentence and a full cast', () => {
   assert.equal(isComplete({ style: 'x', cast: { keeper: 'a', hero: 'b' } }), false);
   assert.equal(isComplete({ style: '', cast: { keeper: 'a', hero: 'b', companion: 'c' } }), false);
   const l = toLook({ id: 3, key: 'k', label: 'L', style: 's', cast: { hero: 'h' }, favorite: 1, weight: '2', source_type: 'upload' });
-  assert.deepEqual(l, { id: 3, key: 'k', label: 'L', style: 's', cast: { keeper: '', hero: 'h', companion: '' }, favorite: true, weight: 2, sourceType: 'upload', signature: [], backdrop: '', colorRule: '', palette: [], subjectCount: null, sceneMode: 'subject', material: '' });
+  assert.deepEqual(l, { id: 3, key: 'k', label: 'L', style: 's', cast: { keeper: '', hero: 'h', companion: '' }, favorite: true, weight: 2, sourceType: 'upload', signature: [], backdrop: '', colorRule: '', palette: [], subjectCount: null, sceneMode: 'subject', material: '', motionSignature: '' });
   // The style lock rides along from the analysis (2026-09-15).
   const locked = toLook({ key: 'k', label: 'L', style: 's', cast: CARD.cast, analysis: { signature: ['coated in paint', ''], backdrop: 'a pale wall', color_rule: 'two colours', palette: ['#ff0000'] } });
   assert.deepEqual(locked.signature, ['coated in paint']);
@@ -832,4 +832,176 @@ test('a painter that returns a 3:1 canvas is centre-cropped to the sign\'s 3.62:
       assert.ok(Math.abs(aspect - 4096 / 1132) < 0.02, `stored still is the sign's aspect (got ${aspect.toFixed(3)} from ${dims.width}x${dims.height})`);
     }
   } finally { await rm(base, { recursive: true, force: true }); }
+});
+
+// --- Style accuracy fixes (2026-11-29) ----------------------------------------
+// A comparison of 11 Instagram-sourced styles against the designs painted from
+// them found four faults between the style card and the painter. The cards
+// below are the live ones' colour rules, palettes, materials and movement.
+
+const accLook = (analysis, extra = {}) => toLook({
+  key: 'acc', label: 'Acc', style: 'reference digital art',
+  cast: { keeper: 'a colossal serpent', hero: 'a mid-sized falcon', companion: 'a small hare' },
+  analysis: { signature: ['the treatment covers everything'], backdrop: 'a plain wall', ...analysis }, ...extra,
+});
+const SURFACES3 = [['frame_break', 'spectacular_wow1_8'], ['eon_connected', 'eon_connected_3pod'], ['eon_single', 'eon_single_pod']];
+
+test('colorName: dull warm colours get earth names, vivid colours keep theirs', async () => {
+  const { colorName } = await import('../src/services/generation/prompts.js');
+  // "Organic tree demons": told to the painter as orange and scarlet, painted fiery orange.
+  assert.deepEqual(['#A3574E', '#D9C4AA', '#735F4D', '#8B6651', '#4B302F'].map(colorName),
+    ['muted brick red', 'beige', 'taupe', 'brown', 'dark brown']);
+  assert.equal(colorName('#f1e1d0'), 'cream');
+  assert.equal(colorName('#e8c5a4'), 'pale peach');
+  assert.equal(colorName('#d7b8a3'), 'tan');
+  assert.equal(colorName('#d6c385'), 'sand');
+  assert.equal(colorName('#a13f24'), 'rust brown');
+  assert.equal(colorName('#FFB6C1'), 'blush pink');
+  assert.equal(colorName('#819b9a'), 'greyish cyan');
+  for (const hex of ['#A3574E', '#D9C4AA', '#735F4D', '#8B6651', '#4B302F', '#f1e1d0', '#d7b8a3']) {
+    assert.doesNotMatch(colorName(hex), /orange|scarlet|yellow/, `${hex} is not a bright colour`);
+  }
+  // Vivid colours are named exactly as before.
+  assert.equal(colorName('#D98438'), 'bright orange');
+  assert.equal(colorName('#F4A261'), 'bright orange');
+  assert.equal(colorName('#E76F51'), 'vermilion orange-red');
+  assert.equal(colorName('#7D1111'), 'deep scarlet red');
+  assert.equal(colorName('#D62828'), 'scarlet red');
+  assert.equal(colorName('#F4D35E'), 'golden yellow');
+});
+
+test('colorCountOf: only a count that LEADS the rule is the count', async () => {
+  const { colorCountOf } = await import('../src/services/generation/prompts.js');
+  assert.equal(colorCountOf('muted and grayscale tones with one accent color'), null);      // was 1
+  assert.equal(colorCountOf('many vivid colors shared in one frame, swirling and interwoven'), null); // was 1
+  assert.equal(colorCountOf('one accent colour over black and white'), null);
+  assert.equal(colorCountOf('two to three saturated colors per scene, clashing fiercely'), 2);
+  assert.equal(colorCountOf('two colors: black and white only'), 2);
+  assert.equal(colorCountOf('exactly two flat colours, one per body'), 2);
+  assert.equal(colorCountOf('Four dominant hues: copper and red with turquoise and gold accents'), 4);
+  assert.equal(colorCountOf('five muted pastels and earthy tones per scene'), null);
+});
+
+test('sceneColours: accent, named, limited and free rules each tell the painter the right thing', async () => {
+  const { sceneColours } = await import('../src/services/generation/prompts.js');
+  const lock = (look, option = 1) => /colour: (.*?)\. Every character, surface/.exec(buildStillPrompt({ style: 'eon_connected', specKey: 'eon_connected_3pod', option, weekOf: 'w', look }))[1];
+
+  // Greyscale with one accent: every design gets the greys AND the accent.
+  const collage = accLook({ color_rule: 'muted and grayscale tones with one accent color', palette: ['#3A3A3A', '#B03060', '#F5F5F5', '#000000', '#878787'] });
+  for (const option of [1, 2, 3]) {
+    assert.deepEqual(sceneColours(collage, option), { mode: 'accent', names: ['dark grey', 'white', 'black'], accent: 'crimson pink' });
+    assert.match(lock(collage, option), /the picture is dark grey, white and black, with crimson pink as its one accent colour/);
+    assert.doesNotMatch(lock(collage, option), /this scene uses only/);
+  }
+  // A rule that names its colours is the whole instruction: no rotation under it.
+  const bw = accLook({ color_rule: 'two colors: black and white only', palette: ['#000000', '#FFFFFF', '#E0E0E0', '#C0C0C0', '#A0A0A0'] });
+  const red = accLook({ color_rule: 'two colors: deep rich red and stark white', palette: ['#D90429', '#E0E0E0', '#AB021C', '#FF0000', '#FFFFFF'] });
+  const lacquer = accLook({ color_rule: 'Four dominant hues: copper and red with turquoise and gold accents', palette: ['#D65A1E', '#C71612', '#26AAB5', '#E6A72F', '#21100D'] });
+  for (const look of [bw, red, lacquer]) for (const option of [1, 2, 3]) {
+    assert.equal(sceneColours(look, option).mode, 'named');
+    assert.match(lock(look, option), /only the colours this rule names, nothing else$/);
+    assert.doesNotMatch(lock(look, option), /light grey/, 'no palette entry is substituted for a named colour');
+  }
+  // A count with no colours named still rotates the palette, exactly as before.
+  const clash = accLook({ color_rule: 'two to three saturated colors per scene, clashing fiercely', palette: ['#0051ba', '#ffd700', '#ff5733', '#32cd32', '#ff69b4'] });
+  assert.deepEqual(sceneColours(clash, 1), { mode: 'limited', names: ['cobalt blue', 'golden yellow'] });
+  assert.deepEqual(sceneColours(clash, 2).names, ['golden yellow', 'vermilion orange-red']);
+  assert.match(lock(clash, 1), /this scene uses only cobalt blue and golden yellow, nothing else$/);
+  // "many … in one frame" is a free palette, never one colour.
+  const many = accLook({ color_rule: 'many vivid colors shared in one frame, swirling and interwoven', palette: ['#FF4569', '#FFD700', '#8A2BE2', '#40E0D0', '#FF6347'] });
+  assert.equal(sceneColours(many, 1).mode, 'free'); assert.equal(sceneColours(many, 1).names.length, 5); assert.equal(sceneColours(many, 1).muted, false);
+  // Two palette entries with one name are one colour to the painter.
+  const dup = accLook({ color_rule: 'many saturated, bright colors', palette: ['#FF6347', '#FFB6C1', '#FF4500', '#00CED1', '#F0E68C'] });
+  assert.deepEqual(sceneColours(dup, 1).names, ['vermilion orange-red', 'blush pink', 'cyan', 'lemon yellow']);
+});
+
+test('a muted palette is told muted, and the energy boilerplate stops asking for saturated colour', async () => {
+  const { buildClosingStillPrompt } = await import('../src/services/generation/prompts.js');
+  const roots = accLook({ color_rule: 'limited muted colors, emphasizing reds and earth tones', palette: ['#A3574E', '#D9C4AA', '#735F4D', '#8B6651', '#4B302F'], subject_count: 'many' });
+  const vivid = accLook({ color_rule: 'many saturated, bright colors', palette: ['#FF6347', '#00CED1', '#F0E68C'], subject_count: 'many' });
+  for (const [style, specKey] of SURFACES3) for (const option of [1, 2, 3]) {
+    const p = buildStillPrompt({ style, specKey, option, weekOf: 'w', look: roots });
+    assert.match(p, /muted brick red, beige, taupe, brown, dark brown — a soft, low-saturation palette: nothing vivid, neon or glowing/);
+    assert.doesNotMatch(p, /saturated color|orange|scarlet|kaleidoscopic/, `${style} ${option}`);
+    assert.doesNotMatch(buildStillPrompt({ style, specKey, option, weekOf: 'w', look: vivid }), /low-saturation palette/);
+  }
+  const closing = buildClosingStillPrompt({ style: 'frame_break', specKey: 'spectacular_wow1_8', option: 1, weekOf: 'w', look: roots });
+  assert.doesNotMatch(closing, /saturated color/);
+  // The video prompt holds the muted colours instead of maxing them.
+  const m = buildMotionPrompt({ style: 'frame_break', specKey: 'spectacular_wow1_8', option: 2, weekOf: 'w', look: roots });
+  assert.match(m, /soft and muted, never brightening, never turning vivid/);
+  assert.doesNotMatch(m, /Saturation stays rich and maxed/);
+  assert.match(buildMotionPrompt({ style: 'frame_break', specKey: 'spectacular_wow1_8', option: 2, weekOf: 'w', look: vivid }), /Saturation stays rich and maxed/);
+});
+
+test('material looks get the words of their own substance; only liquids splash and drip', async () => {
+  const { materialKind } = await import('../src/services/generation/prompts.js');
+  const kinds = {
+    'thick, glossy liquid paint': 'liquid', 'thick glossy wet acrylic paint': 'liquid', 'molten chrome': 'liquid',
+    'matte marble white serpentine sculptures': 'stone', 'intricately woven twisted roots and bark': 'growth',
+    'sheer flowing red fabric': 'cloth', 'glossy, flowing fabric and vibrant flowers': 'cloth',
+    'coloured smoke': 'vapour', 'golden sand': 'grain', 'faceted glass flowers': 'hard', 'woven starlight': 'any',
+  };
+  for (const [material, kind] of Object.entries(kinds)) assert.equal(materialKind(material).kind, kind, material);
+
+  const WET = /splash|dripping|droplets|viscous|wet glossy|half-dissolved/;
+  const mat = (material, n = 1) => accLook({ scene_mode: 'material', material, subject_count: n });
+  for (const material of ['matte marble white serpentine sculptures', 'intricately woven twisted roots and bark', 'sheer flowing red fabric', 'coloured smoke', 'golden sand', 'faceted glass flowers', 'woven starlight']) {
+    for (const [style, specKey] of SURFACES3) for (const option of [1, 2, 3]) {
+      const p = buildStillPrompt({ style, specKey, option, weekOf: 'w', look: mat(material) });
+      assert.match(p, new RegExp(`The entire picture is ${material}, edge to edge`));
+      assert.doesNotMatch(p, WET, `${material} / ${style} ${option}`);
+    }
+  }
+  const stone = buildStillPrompt({ style: 'frame_break', specKey: 'spectacular_wow1_8', option: 2, weekOf: 'w', look: mat('matte marble white serpentine sculptures') });
+  assert.match(stone, /carved, coiled, stacked, interlocked and massed/);
+  assert.match(stone, /carved contours, crisp chiselled edges/);
+  assert.match(stone, /still half-embedded in the substance/);
+  assert.match(stone, /itself shifts, uncoils, slides and turns everywhere/);
+  const cloth = buildStillPrompt({ style: 'frame_break', specKey: 'spectacular_wow1_8', option: 2, weekOf: 'w', look: mat('sheer flowing red fabric') });
+  assert.match(cloth, /draped, folded, gathered, billowing and unfurling/);
+  assert.match(cloth, /with no fur, skin, scales or feathers anywhere/, 'a fabric creature is not told "no fabric"');
+  // Liquid is the original wording, word for word.
+  const paint = buildStillPrompt({ style: 'frame_break', specKey: 'spectacular_wow1_8', option: 2, weekOf: 'w', look: mat('thick, glossy liquid paint', 2) });
+  assert.match(paint, /sculpted, heaped, colliding, splashing and dripping — and the SURFACE of the thick, glossy liquid paint is the subject of the picture: thick viscous ridges, wet glossy sheen, deep folds, heavy strands and fine splash tendrils frozen mid-air, in ultra-macro detail/);
+  assert.match(paint, /with no fur, skin, scales, feathers or fabric anywhere/);
+  assert.match(paint, /huge in frame and half-dissolved back into the substance/);
+  assert.match(paint, /itself heaves, flows, splashes and churns everywhere — thick surges, whipping strands, airborne droplets — with unmistakable momentum/);
+  // A one-subject look that is NOT a material look carries no paint words of the engine's own.
+  const gloss = accLook({ subject_count: 1 });
+  for (const option of [1, 2, 3]) {
+    const p = buildStillPrompt({ style: 'frame_break', specKey: 'spectacular_wow1_8', option, weekOf: 'w', look: gloss });
+    assert.match(p, /the rest of the frame is the backdrop and this look's own treatment/);
+    assert.doesNotMatch(p, /the paint\b|splash/);
+  }
+});
+
+test('the reference\'s movement reaches the video prompt; editing words never do', async () => {
+  const { movementFor, composeSpectacularMotionPrompt } = await import('../src/services/generation/prompts.js');
+  const fabric = accLook({ motion_signature: 'Fabric appears to gently ripple and flow.' });
+  assert.equal(fabric.motionSignature, 'Fabric appears to gently ripple and flow.');
+  assert.equal(movementFor(fabric), 'The movement has this look\'s own character — fabric appears to gently ripple and flow — carried at this piece\'s full energy: the same kind of motion, larger and never still. ');
+  for (const [style, specKey] of SURFACES3) for (const option of [1, 2, 3]) {
+    const m = buildMotionPrompt({ style, specKey, option, weekOf: 'w', look: fabric });
+    assert.match(m, /this look's own character — fabric appears to gently ripple and flow —/, `${style} ${option}`);
+    assert.match(m, /^Fixed camera, locked-off shot/, 'the camera lock still leads');
+  }
+  // The director-written story is wrapped with the look too.
+  assert.match(composeSpectacularMotionPrompt('The falcon dives.', { framed: false, look: fabric }), /The falcon dives\. The movement has this look's own character/);
+  // A phrase about how the reel was CUT is dropped whole — those words make the video model cut.
+  for (const sig of ['rapid cuts with high-energy shifts', 'Rapid hard cuts, punchy zooms and sweeping foreground leaves', 'brisk transitions and rhythmic energy', 'constant flowing movement in one unbroken shot']) {
+    const look = accLook({ motion_signature: sig });
+    assert.equal(movementFor(look), '', sig);
+    for (const [style, specKey] of SURFACES3) {
+      assert.doesNotMatch(buildMotionPrompt({ style, specKey, option: 2, weekOf: 'w', look }), /own character|punchy zooms|rapid cuts|transitions and rhythmic/i);
+    }
+  }
+  // No movement on the card, a built-in look, or no look at all: nothing is added.
+  assert.equal(movementFor(accLook({})), '');
+  assert.equal(movementFor({ style: 'cyberpunk digital art', cast: {}, motionSignature: 'drifting' }), '', 'an unlocked look has no reference to follow');
+  assert.equal(movementFor(null), '');
+  assert.doesNotMatch(composeSpectacularMotionPrompt('The falcon dives.', { framed: true }), /own character/);
+  // The analyst is told to describe movement, not editing.
+  const { default: analyzeSrc } = await import('node:fs').then((fs) => ({ default: fs.readFileSync(new URL('../src/services/styles/analyze.js', import.meta.url), 'utf8') }));
+  assert.match(analyzeSrc, /never the editing: no cuts, transitions, zooms or camera moves/);
 });

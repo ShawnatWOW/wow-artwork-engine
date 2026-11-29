@@ -43,6 +43,9 @@ export function toLook(row) {
     // surface; subjects are formed of it). Anything else → subject-led.
     sceneMode: an.scene_mode === 'material' ? 'material' : 'subject',
     material: an.scene_mode === 'material' ? String(an.material || '').trim() : '',
+    // How the reference MOVES, in the analyst's words (style review
+    // 2026-11-29): prompts.movementFor writes it into the motion prompt.
+    motionSignature: String(an.motion_signature || '').trim(),
   };
 }
 

@@ -4,6 +4,64 @@
 complete, honest map of what happens between "New batch" and a file landing in Jeff's Drive
 folder — every step, every rule, and the exact text sent to the AI models.
 
+## Style accuracy fixes (2026-11-29)
+
+A reference never reaches the painter as a picture: up to 12 frames become a style CARD
+(one sentence, 3–6 rules, a palette, a cast) and the painter gets only those words. A
+side-by-side of 11 Instagram-sourced styles against the designs painted from them found
+3 close, 6 partly right and 2 off. Four faults sat between the card and the painter; each
+is fixed here with tests. The 28 built-in looks have no card rules, and every prompt for
+them is byte-identical to before (776 prompts compared against the deployed code).
+
+1. **Dull colours were named as bright ones** (`colorName`). Hex is turned into a plain
+   name because the painter obeys names, but the names were hue buckets only: beige
+   `#D9C4AA` was "pale bright orange", bark brown `#735F4D` "muted bright orange", dark
+   brown `#4B302F` "deep scarlet red". "Organic tree demons" (dusty pink, bark, beige) was
+   painted fiery orange. Dark, pale and low-chroma warm colours now get earth names (beige,
+   cream, tan, taupe, brown, rust brown, brick red, dusty rose, sand…); vivid colours keep
+   their names exactly. A palette with nothing vivid in it also says so in the lock ("a
+   soft, low-saturation palette"), and for such a look the energy boilerplate stops asking
+   for "blooms of saturated color" (stills) and "saturation rich and maxed" (video).
+2. **The colour rule was misread** (`colorCountOf`, `sceneColours`). The count was the
+   first number word anywhere in the rule. "Muted and grayscale tones with **one** accent
+   color" became one colour per design — "Surreal Collage" came out all grey or all pink,
+   never grey with a red accent. "Many vivid colors shared in **one** frame" became one
+   colour too. Only a count that LEADS the rule counts now. Three more cases follow from it:
+   - *accent* — a base with one accent: the strongest palette colour is named as the
+     accent ("a small, deliberate touch, never the background"), the rest are the picture;
+   - *named* — a rule that counts AND names its colours ("two colors: black and white
+     only") is the whole instruction. The palette used to be rotated under it by option,
+     which gave B&W a design with no black ("only light grey and light grey") and the red
+     fabric look "scarlet red and light grey";
+   - duplicates — two palette entries with one name are one colour.
+   A count with no colours named ("two to three saturated colors per scene") still rotates
+   the palette per option, unchanged.
+3. **Every material look was described as wet paint** (`materialKind`). The material
+   clauses were written for the first one, liquid paint: "splashing and dripping", "wet
+   glossy sheen", "airborne droplets". Matte marble serpents came out as splashing milk.
+   The substance is now sorted into a kind — liquid, cloth, stone, hard (glass, metal),
+   growth (roots, bark, flowers), grain, vapour — and gets that kind's words for how it is
+   formed, what its surface is and how it moves. Liquid is the original wording, word for
+   word. The same paint words ("the backdrop and the paint", "flows, splashes and churns")
+   also reached one- and two-subject looks that are not material looks at all; those now
+   carry no substance words.
+4. **The reel's movement never reached the video** (`movementFor`). The card records how
+   the reference moves ("fabric appears to gently ripple and flow") and nothing read it.
+   It is now one sentence in the motion prompt of all three surfaces, including the
+   director-written spectacular story. Two limits, both deliberate: tempo stays the
+   house's (a slow reel sets the KIND of motion, not the speed), and a phrase about editing
+   ("rapid cuts", "zooms", "transitions") is dropped whole, because those words make the
+   video model cut. Six of the 17 live cards describe editing and so add nothing until
+   they are re-analyzed; the analyst is now told to describe movement, never editing.
+
+**Not changed.** People in a reference are still swapped for creatures (likeness rules),
+so a look built on faces keeps losing its subject. The same reel analyzed twice still
+gives two different cards. Designs already painted keep their stored prompts.
+
+**Not verified.** No design has been painted and no video rendered on this code: the
+prompts are tested, the pictures are not. "Paint a preview" on a style card runs the new
+wording for about $0.07 and is the cheapest real check.
+
 ## Review fixes (2026-11-27)
 
 A live review of wowautomation.ai found six defects; each is fixed here with tests.
