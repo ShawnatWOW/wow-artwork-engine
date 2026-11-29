@@ -39,7 +39,7 @@ Return STRICT JSON with exactly these fields:
  "linework": "<one short phrase>",
  "texture": "<one short phrase>",
  "composition": "<one short phrase about scale, framing, density — how much of the frame the subject fills, how empty the rest is>",
- "motion_signature": "<one short phrase: how things move in this world, drawn from the frames and the motion hint>",
+ "motion_signature": "<one short phrase: how the subjects and the material themselves MOVE in this world — flowing, billowing, colliding, drifting — drawn from the frames and the motion hint. The movement INSIDE the picture only, never the editing: no cuts, transitions, zooms or camera moves>",
  "cast": {
    "keeper": "<a colossal, slow, awe-inspiring non-human creature or living object native to this world, rendered WITH this style's treatment, 6-14 words>",
    "hero": "<a mid-sized, fast, agile non-human creature or living object, with the treatment, 6-14 words>",

@@ -314,7 +314,9 @@ async function generateStill(job, ctx) {
         // The director sees the style card too (the image wins on conflict).
         style: rolled?.style, cast: rolled ? castList(rolled).filter(Boolean).join(', ') : undefined,
       });
-      if (story) motionPrompt = composeSpectacularMotionPrompt(story, { framed });
+      // The look rides along so a reference's own movement and a muted palette
+      // reach the video too (style review 2026-11-29).
+      if (story) motionPrompt = composeSpectacularMotionPrompt(story, { framed, look: rolled });
     }
 
     const priorStills = (await repo.listArtworks(runId)).filter((a) => a.stage === 'still').length;
