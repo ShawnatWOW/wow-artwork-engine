@@ -50,6 +50,13 @@ export function fitDimsGpt(width, height, L = GPT_IMAGE_LIMITS) {
   w = snap(w); h = snap(h);
   // Snapping down can dip under the pixel floor on tiny requests; step up once.
   while (w * h < L.minPixels) { w += L.step; h += L.step; }
+  // Snapping DOWN can also push a capped aspect back OVER the cap: the style
+  // preview's 2048x566 capped to 2048x682.7, snapped to 2048x672 = 3.05:1,
+  // which the API rejects — so no style added after the painter switch
+  // (2026-09-15) ever got its "on the sign" preview (19 of 20 by 2026-11-27,
+  // zero previews billed that November). Grow the short edge until it fits.
+  while (w / h > L.maxAspect) h += L.step;
+  while (h / w > L.maxAspect) w += L.step;
   return { width: w, height: h, aspectCapped };
 }
 

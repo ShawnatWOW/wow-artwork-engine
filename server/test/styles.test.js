@@ -749,6 +749,31 @@ test('fitDimsGpt: aspect capped at 3:1, long edge 3840, pixel budget, multiples 
   assert.ok(tiny.width % 16 === 0 && tiny.height % 16 === 0);
 });
 
+// The style PREVIEW asks for 2048x566 (3.62:1). Capped to 3:1 that is
+// 2048x682.7, and snapping the height DOWN to a multiple of 16 gave 2048x672 =
+// 3.05:1 — over the cap, rejected by the API. No style added after the
+// painter switch got its "on the sign" preview (19 of 20 by 2026-11-27).
+test('fitDimsGpt: snapping never pushes a capped size back over 3:1 (the style preview bug)', async () => {
+  const { fitDimsGpt, GPT_IMAGE_LIMITS: L } = await import('../src/services/generation/gptimage.js');
+  const preview = fitDimsGpt(2048, 566);
+  assert.equal(preview.aspectCapped, true);
+  assert.ok(preview.width / preview.height <= L.maxAspect, `preview ${preview.width}x${preview.height} = ${(preview.width / preview.height).toFixed(3)}:1`);
+  assert.deepEqual([preview.width, preview.height], [2048, 688]);
+  // Every size the engine could plausibly ask for, wide and tall.
+  for (let w = 640; w <= 4096; w += 112) {
+    for (const ratio of [3.01, 3.2, 3.62, 4, 6]) {
+      for (const [ww, hh] of [[w, Math.round(w / ratio)], [Math.round(w / ratio), w]]) {
+        const d = fitDimsGpt(ww, hh);
+        const aspect = Math.max(d.width / d.height, d.height / d.width);
+        assert.ok(aspect <= L.maxAspect, `${ww}x${hh} -> ${d.width}x${d.height} is ${aspect.toFixed(3)}:1`);
+        assert.ok(d.width % L.step === 0 && d.height % L.step === 0);
+        assert.ok(Math.max(d.width, d.height) <= L.maxEdge + L.step, `${ww}x${hh} -> ${d.width}x${d.height} long edge`);
+        assert.ok(d.width * d.height >= L.minPixels && d.width * d.height <= L.maxPixels, `${ww}x${hh} -> ${d.width}x${d.height} pixel budget`);
+      }
+    }
+  }
+});
+
 test('gptImageCostUsd tracks fal\'s published high-quality points and scales by quality', async () => {
   const { gptImageCostUsd } = await import('../src/services/generation/falPricing.js');
   assert.ok(Math.abs(gptImageCostUsd({ width: 3840, height: 2160, quality: 'high' }) - 0.1002) < 0.005);

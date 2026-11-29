@@ -15,6 +15,7 @@ import {
   stripResidualBars, proveResidualBars, describeEdges, overshootFor,
   isDarkEdgeLine, edgeLineBands, measureEdgeLines, trimDarkEdgeLines,
   measureFrameFractions, allowanceFromFractions, EDGE_SAFETY_PX,
+  resolveFrameFractions, frameSlack, FRAME_MAX_FRAC, FRAMED_RESIDUE_MAX_FRAC,
 } from '../src/services/bars.js';
 import { fileURLToPath } from 'node:url';
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -336,3 +337,132 @@ for (const [name, want] of [
     }
   });
 }
+
+// ---------------------------------------------------------------------------
+// Review 2026-11-27 — a healthy painted frame was being cut off as a "bar".
+// Still 628: a thick, lit, bevelled black frame. The pure-black run read it as
+// ZERO thick on the still (the lit face sits just above the threshold), the
+// video showed it a shade darker, and with nothing excused the pipeline cut
+// the frame off and zoomed the picture ("center-cropped… BLACK BARS remain").
+// ---------------------------------------------------------------------------
+test('resolveFrameFractions: a lit frame edge borrows its opposite; lines beat the black run', () => {
+  // Top is lit (black run 0, no crisp line — dark sky behind it); bottom has both readings.
+  const lit = resolveFrameFractions({
+    black: { top: 0, bottom: 0.085, left: 0, right: 0.001 },
+    boundary: { top: null, bottom: 0.113, left: 0.041, right: null },
+    aspect: 3.6,
+  });
+  assert.equal(lit.bottom, 0.113);          // the line, not the shallower black run
+  assert.equal(lit.top, 0.113);             // borrowed from the bottom
+  assert.equal(lit.left, 0.041);
+  assert.equal(lit.right, 0.041);           // borrowed from the left
+  // Both lines present: each edge keeps its own.
+  const both = resolveFrameFractions({ black: { top: 0, bottom: 0, left: 0, right: 0 }, boundary: { top: 0.056, bottom: 0.049, left: 0.019, right: 0.019 }, aspect: 3.6 });
+  assert.deepEqual(both, { top: 0.056, bottom: 0.049, left: 0.019, right: 0.019 });
+  // No line anywhere: the black runs, made symmetric (the shadowed bottom is the reliable one).
+  const runs = resolveFrameFractions({ black: { top: 0.002, bottom: 0.065, left: 0.024, right: 0.024 }, boundary: null, aspect: 3.6 });
+  assert.deepEqual(runs, { top: 0.065, bottom: 0.065, left: 0.024, right: 0.024 });
+});
+
+test('resolveFrameFractions: a blind axis borrows in pixels; dark scene beside the frame is excused; nothing passes the cap', () => {
+  // Only top/bottom known → the sides get the same PIXEL width (never thinner on the real stills).
+  const sides = resolveFrameFractions({ black: { top: 0, bottom: 0, left: 0, right: 0 }, boundary: { top: null, bottom: 0.144, left: null, right: null }, aspect: 3.6 });
+  assert.equal(sides.top, 0.144);
+  assert.ok(Math.abs(sides.left - 0.144 / 3.6) < 1e-9 && sides.left === sides.right);
+  // Only the sides known → top/bottom get half that pixel width.
+  const tb = resolveFrameFractions({ black: { top: 0, bottom: 0, left: 0, right: 0 }, boundary: { top: null, bottom: null, left: null, right: 0.03 }, aspect: 3.6 });
+  assert.ok(Math.abs(tb.top - 0.5 * 0.03 * 3.6) < 1e-9 && tb.top === tb.bottom);
+  // A dark scene that melts into the frame: that black is the design's too.
+  const dark = resolveFrameFractions({ black: { top: 0, bottom: 0, left: 0, right: 0 }, boundary: { top: 0.06, bottom: 0.06, left: 0.02, right: 0.02 }, near: { top: 0.11, bottom: 0.03, left: 0, right: 0 }, aspect: 3.6 });
+  assert.equal(dark.top, 0.11);
+  assert.equal(dark.bottom, 0.06);
+  // The near-black run does not leak to the opposite edge (only the FRAME is symmetric).
+  const noLeak = resolveFrameFractions({ black: { top: 0, bottom: 0, left: 0, right: 0 }, boundary: { top: null, bottom: 0.06, left: 0.02, right: 0.02 }, near: { top: 0, bottom: 0.15, left: 0, right: 0 }, aspect: 3.6 });
+  assert.equal(noLeak.top, 0.06);
+  assert.equal(noLeak.bottom, 0.15);
+  // Cap: deeper than a border can be is a box (frameCheck refuses those) — never excused.
+  const deep = resolveFrameFractions({ black: { top: 0.4, bottom: 0.4, left: 0.3, right: 0.3 }, boundary: null, aspect: 3.6 });
+  assert.deepEqual(deep, { top: FRAME_MAX_FRAC.top, bottom: FRAME_MAX_FRAC.bottom, left: FRAME_MAX_FRAC.left, right: FRAME_MAX_FRAC.right });
+  // A borderless picture stays zero.
+  assert.deepEqual(resolveFrameFractions({ black: { top: 0, bottom: 0, left: 0, right: 0 }, boundary: null, near: null, aspect: 3.6 }), { top: 0, bottom: 0, left: 0, right: 0 });
+});
+
+test('frameSlack + planResidualStrip: black must clearly pass a still-measured frame before it is padding', () => {
+  assert.equal(frameSlack(0), 0);
+  assert.equal(frameSlack(5), 2);
+  assert.equal(frameSlack(60), 12);
+  const allowancePx = { top: 60, bottom: 60, left: 60, right: 60 };
+  // 66px of black against a 60px frame: two rulers disagreeing, not a bar.
+  assert.equal(planResidualStrip({ width: 2000, height: 1000, box: { x: 60, y: 66, width: 1880, height: 868 }, framed: true, overshoot: 0, allowancePx }), null);
+  // 80px against 60: 20px of padding beyond the frame comes off.
+  const pad = planResidualStrip({ width: 2000, height: 1000, box: { x: 60, y: 80, width: 1880, height: 860 }, framed: true, overshoot: 0, allowancePx });
+  assert.deepEqual(pad.strip, { top: 20, bottom: 0, left: 0, right: 0 });
+  // The guess (no still measurement) and borderless keep their exact behaviour.
+  assert.deepEqual(planResidualStrip({ width: 2000, height: 1000, box: { x: 0, y: 3, width: 2000, height: 997 }, framed: false, overshoot: 0 }).strip, { top: 3, bottom: 0, left: 0, right: 0 });
+});
+
+test('planResidualStrip: on a framed design, black far deeper than the frame is the scene — left alone and named', () => {
+  const allowancePx = { top: 60, bottom: 60, left: 60, right: 60 };
+  // Top: 60px frame + 160px of black night sky. Right: 60px frame + 30px of real padding.
+  const box = { x: 60, y: 220, width: 1850, height: 720 };
+  const loose = planResidualStrip({ width: 2000, height: 1000, box, framed: true, overshoot: 0, allowancePx });
+  assert.deepEqual(loose.strip, { top: 160, bottom: 0, left: 0, right: 30 }); // without the limit the frame would go
+  const safe = planResidualStrip({ width: 2000, height: 1000, box, framed: true, overshoot: 0, allowancePx, maxExcessFrac: FRAMED_RESIDUE_MAX_FRAC });
+  assert.deepEqual(safe.strip, { top: 0, bottom: 0, left: 0, right: 30 });
+  assert.deepEqual(safe.tooDeep, ['top']);
+});
+
+test('measureFrameFractions: a LIT painted frame is measured at its real thickness (the pure-black run reads zero)', async (t) => {
+  if (!(await hasFfmpeg())) return t.skip('ffmpeg not installed');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wae-bars-'));
+  try {
+    // A 50px frame painted dark grey (luma ~40: black, but lit) around a bright picture.
+    const lit = path.join(dir, 'lit.png');
+    await execFileP('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x282828:s=1100x400', '-f', 'lavfi', '-i', 'testsrc2=s=1000x300',
+      '-filter_complex', '[0][1]overlay=50:50', '-frames:v', '1', lit]);
+    const run = await ffmpeg.detectContentBox(lit, { limit: 24, sampleFps: 1 });
+    assert.deepEqual(run.thickness, { top: 0, bottom: 0, left: 0, right: 0 }); // what the pipeline used to excuse: nothing
+    const f = await measureFrameFractions(lit);
+    for (const e of ['top', 'bottom']) assert.ok(Math.abs(f[e] - 50 / 400) < 0.015, `${e}: ${f[e]}`);
+    for (const e of ['left', 'right']) assert.ok(Math.abs(f[e] - 50 / 1100) < 0.01, `${e}: ${f[e]}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('framed video: one dark moment is not a bar (typical frame), and deep black beside the frame is never cut', async (t) => {
+  if (!(await hasFfmpeg())) return t.skip('ffmpeg not installed');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wae-bars-'));
+  try {
+    // 3s of bright art; for the first 0.6s the top 60px goes black (a dark moment in the scene).
+    const moment = path.join(dir, 'moment.mp4');
+    await execFileP('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1692x468:r=30:d=3',
+      '-vf', "drawbox=x=0:y=0:w=iw:h=60:color=black:t=fill:enable='lt(t,0.6)',format=yuv420p", '-c:v', 'libx264', '-crf', '18', moment]);
+    const worst = await ffmpeg.detectContentBox(moment, { limit: 24, sampleFps: 4, mode: 'intersection' });
+    const typical = await ffmpeg.detectContentBox(moment, { limit: 24, sampleFps: 4, mode: 'median' });
+    assert.ok(worst.thickness.top >= 58, JSON.stringify(worst.thickness));
+    assert.equal(typical.thickness.top, 0);
+    // Borderless: the worst frame rules (any black at the edge is a bar). Framed: the typical frame.
+    const allowancePx = { top: 20, bottom: 20, left: 20, right: 20 };
+    assert.deepEqual((await measureEdgeLines(moment)).lines, ['top']);
+    assert.deepEqual((await measureEdgeLines(moment, { allowancePx })).lines, []);
+
+    // A framed piece with 20px of frame and 150px of black scene beyond it on the left, all clip long.
+    const night = path.join(dir, 'night.mp4');
+    await execFileP('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1522x468:r=30:d=1',
+      '-vf', 'pad=1692:468:170:0:black,format=yuv420p', '-c:v', 'libx264', '-crf', '18', night]);
+    const framed = await trimDarkEdgeLines({ input: night, output: path.join(dir, 'night_framed.mp4'), width: 1692, height: 468, allowancePx });
+    assert.equal(framed.cut.left, EDGE_SAFETY_PX);          // not cut: it would take the frame with it
+    assert.deepEqual(framed.capped, ['left']);              // …and it is reported
+    const borderless = await trimDarkEdgeLines({ input: night, output: path.join(dir, 'night_plain.mp4'), width: 1692, height: 468 });
+    assert.ok(borderless.cut.left >= 160, JSON.stringify(borderless.cut)); // borderless behaviour unchanged
+    // Real padding beside a framed piece (20px frame + 24px pad) still comes off.
+    const padded = path.join(dir, 'padded.mp4');
+    await execFileP('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1648x468:r=30:d=1',
+      '-vf', 'pad=1692:468:44:0:black,format=yuv420p', '-c:v', 'libx264', '-crf', '18', padded]);
+    const p = await trimDarkEdgeLines({ input: padded, output: path.join(dir, 'padded_out.mp4'), width: 1692, height: 468, allowancePx });
+    assert.ok(p.cut.left >= 24 + EDGE_SAFETY_PX, JSON.stringify(p.cut));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

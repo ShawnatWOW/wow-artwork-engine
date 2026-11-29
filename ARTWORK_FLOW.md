@@ -4,6 +4,114 @@
 complete, honest map of what happens between "New batch" and a file landing in Jeff's Drive
 folder — every step, every rule, and the exact text sent to the AI models.
 
+## Review fixes (2026-11-27)
+
+A live review of wowautomation.ai found six defects; each is fixed here with tests.
+
+1. **The letterbox was built off-centre for every GPT-painted design** — the root of the
+   black bars on borderless and pillar pieces. The reference handed to the video model was
+   padded to 16:9 using the ROW's nominal size (4096 wide), but GPT Image paints 3840 wide
+   (3840×1060, 3840×1520). The 3840-wide picture landed at x=0 of a 4096-wide canvas: a
+   **256 px black column down the right (6.25%)** and 72–116 px more black below than above.
+   That is Jeff's "L shape black box" (2026-10-21) and the bottom/right lines of 2026-10-27;
+   the bar-stripping passes were chasing it after every render, and each strip changed the
+   aspect (the "center-cropping" flag on every EON set). The canvas is now measured off the
+   FILE (`ffmpeg.letterboxReference`), and the extraction geometry uses the file's aspect.
+   Framed designs (Seedream, 4096 wide) were never affected.
+2. **Frame check before the video spend** (`frameCheck.js`, `qa.frameGate`). A framed design
+   whose border was painted as a picture hanging on a wall, or as a deep shadow box, is
+   flagged on its card at design time (`frame: …`) and refused at animate time — nothing is
+   rendered, nothing is charged. Calibrated on the 40 framed stills produced to date: it
+   flags 7 (six wall, one shadow box), none of the 30 healthy ones. It is deliberately
+   conservative: a dark interior with no crisp inner line is not judged.
+3. **Style previews never painted** after the painter switch (2026-09-15): the preview's
+   2048×566 capped to 3:1 is 2048×682.7, and snapping DOWN to a multiple of 16 gave
+   2048×672 = 3.05:1 — over the cap. `fitDimsGpt` now grows the short edge until it fits
+   (2048×688). 19 of 20 team styles had no preview; "Paint a preview" on a card fills them in.
+4. **Cost labels.** The dashboard quoted "~$0.03" a design and "~$0.30" a batch (the retired
+   Seedream price). `GET /api/spend` now returns `estimates` — per-design, per-batch,
+   per-video and style-preview figures from the live painter/size settings (`estimates.js`);
+   they reproduce batch 51's ledger exactly ($0.03 / $0.1345 / $0.1525 / $0.20; batch $1.36).
+5. **A healthy painted frame was being cut off as a "black bar"** (still 628 → video 637:
+   "center-cropped… BLACK BARS remain", frame gone, picture zoomed; $16.22). `bars.js`
+   excuses the black it measures on the approved still — and measured it with the pure-black
+   run (`cropdetect` at 24). Painters LIGHT the frame like an object: on the 40 real framed
+   stills that run read the top strip as zero on 30 and the sides as zero on most. The video
+   then shows the same frame a shade darker (and smaller, which smooths the lit bevel away),
+   the whole strip reads as a bar, nothing is excused, and it is cut. Four changes, all of
+   which only ever cut LESS on a framed design:
+   - `measureFrameFractions` now combines three readings of the still
+     (`resolveFrameFractions`): the pure-black run, the straight line where the frame meets
+     the scene (the frame check's boundary — it does not care how the frame is lit), and
+     the near-black run (a dark scene that melts into the frame is the design's black too).
+     An edge with no line borrows its opposite's; a blind axis borrows in pixels; capped at
+     the frame check's "this is a box" limit.
+   - **Tolerance** (`frameSlack`): the frame is measured on the still and the run on the
+     video — two rulers at two sizes — so black counts as padding only once it passes the
+     frame by 20% of the frame's thickness.
+   - **Typical frame, not worst frame** (`FRAMED_MODE = 'median'`): beside a black frame,
+     one dark moment in the scene runs black from the frame into the picture. Borderless
+     pieces keep the per-frame worst case.
+   - **Too deep to be padding** (`FRAMED_RESIDUE_MAX_FRAC`, 5% of the axis): once the
+     letterbox geometry is stripped only slivers can be left, so deeper black beside the
+     frame is the scene. It is left alone — cutting from the outside in would take the frame
+     with it — and the card says *"black runs past the painted frame… check the video before
+     sending: it is either leftover padding (re-animate) or a dark scene beside the frame
+     (fine)"* instead of "do not send".
+
+   Verified on the 33 framed stills the frame check passes, run through the whole production pipeline with
+   a stand-in render (the still letterboxed at 720p and upscaled 4x — a perfect locked
+   camera; `scripts/frame_harness.js`, free and offline). The stand-in reproduces 628's
+   production failure exactly on the deployed code. The 40 stills and all four result
+   files are in `bench-results/framed-frame-fix-2026-11-28/` (kept out of git).
+
+   | 33 framed stills that pass the frame check | deployed code | this fix |
+   |---|---|---|
+   | render as painted — picture cut or zoomed | 7 | 0 |
+   | render as painted — flagged "do not send" | 6 | 0 |
+   | render a shade darker — picture cut or zoomed | 26 | 0 |
+   | render a shade darker — flagged | 22 | 5 (the advisory note, very dark designs) |
+
+   *Not verified:* a fresh Seedance render of a framed design ($16.22). The real delivered
+   662 (frame held in production) measures clean under the new rules. *Known limit:* a lit
+   frame with a few px of real padding outside it keeps that padding (it reads as a slightly
+   thicker frame) — the price of never cutting a frame.
+6. **The motion prompt named colours the design was not painted in** (design 667: a
+   red-and-green hawk whose motion prompt said "red and blue paint", twice). A style card's
+   cast phrases carry the analyst's example colours, but a look with a colour rule paints
+   each design in only some of its palette, rotated per option, and the painter obeys that
+   lock. `castForScene` now writes the cast into the MOTION prompt in the scene's own
+   colours — the same ones `styleLock` gave the painter. The still prompt is byte-identical
+   (the lock already wins there). Stored motion prompts of designs made before this are not
+   rewritten; Seedance follows the picture, so they render correctly anyway.
+
+**WAN 3.0 was tested as a replacement video model and not adopted (2026-11-27, $24.00, five
+approved stills, same motion prompts as their Seedance renders, 1080p, thinking on, prompt
+expansion off, one take each).** It was cheaper ($24.00 against $62.54 for the same five),
+sharper (higher spatial detail in 4 of 5), started on the approved still more faithfully,
+and its three unframed renders came back with zero edge flags. But in all five it left the
+approved design in ways Seedance did not:
+
+| Still | Seedance | WAN |
+|---|---|---|
+| 560 borderless spectacular | keeps the glossy look and palette | backdrop turns grey-green, glass falcon becomes a feathered bird, saturation −21% |
+| 662 framed spectacular | painted frame held for 30 s | frame gone within seconds; camera inside the scene |
+| 628 framed spectacular (monochrome) | stays monochrome, one shot | adds colour, then becomes a blue cartoon scene |
+| 667 EON 3-pillar | red + green on lavender, follows the choreography | red + BLUE, lavender buried, pale vertical streaks |
+| 670 EON single pillar | dancer twirls in the same setting | camera pulls back; a literal pink heart appears |
+
+The cause is consistent: **WAN weights the words over the picture; Seedance weights the
+picture.** Several WAN departures are the prompt taken literally — "pulses like a massive
+beating heart" (670), "a hawk cast in swirling red and blue paint" when the approved still
+is red and green (667, fix 6 above), "races away into a new, churning expanse of stars"
+(628). Decision (Shawn, 2026-11-28): stay on Seedance. The WAN provider is not in the
+codebase; the provider code, the bench script, every render, the side-by-side sheets and
+the measurements are kept in `bench-results/wan-vs-seedance-2026-11-27/` (out of git) should
+it ever be revisited — untested idea: short, literal prompts that say only what is in the
+still (720p is $0.10/s, so a 10 s clip is $1.00).
+
+---
+
 ## Split tracks (Shawn, 2026-08-18 — shipping to WOW)
 
 The three spectacular options are no longer three tries at the same thing:

@@ -647,6 +647,52 @@ export function colorName(hex) {
   else if (sat < 0.45) name = `muted ${name}`;
   return name;
 }
+// SCENE COLOURS IN THE CAST (review 2026-11-27, design 667). A style card's
+// cast phrases name their own colours — "a mid-sized hawk cast in swirling
+// red and blue paint" — written once by the analyst. But a look with a colour
+// RULE paints each design in only some of its palette, rotated per option
+// (styleLock: "this scene uses only scarlet red and bright green, nothing
+// else"), and the painter obeys the lock: design 667 is red and green. Its
+// motion prompt still said "red and blue paint", twice — a video model that
+// follows the words over the picture repainted the hawk blue (the WAN test).
+// The MOTION prompt therefore names the colours the design was actually
+// painted in. The still prompt is left byte-identical: the lock already wins
+// there, and it is the half of the pipeline that works.
+const HUE = 'red|orange|yellow|green|blue|purple|violet|pink|magenta|cyan|teal|indigo|crimson|scarlet';
+const HUE_MOD = 'deep|pale|muted|bright|dark|light|hot|neon|electric|royal|sky|lemon|golden|lime|emerald|cobalt|navy|vermilion';
+// One colour: an optional modifier, then a hue that is not the start of a
+// compound ("red-tailed hawk" is a species, not a colour).
+const COLOR_WORD = `(?:(?:${HUE_MOD})[ -])?(?:${HUE})(?![-\\w])`;
+// A run of colours — "red and blue", "red, green and blue", "pink/cyan" — with the article before it, if any.
+const COLOR_RUN = new RegExp(`\\b(an?\\s+)?(${COLOR_WORD}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*/\\s*)${COLOR_WORD})*)`, 'gi');
+
+/** Replace every colour (or run of colours) a phrase names with `names`. Pure; exported for tests. */
+export function recolorPhrase(phrase, names) {
+  if (!phrase || !names?.length) return phrase;
+  const colours = names.join(' and ');
+  return String(phrase).replace(COLOR_RUN, (_, article) => {
+    if (!article) return colours;
+    const an = /^[aeiou]/i.test(colours) ? 'an' : 'a';
+    return `${article[0] === 'A' ? an[0].toUpperCase() + an.slice(1) : an} ${colours}`;
+  });
+}
+
+/**
+ * The look as ONE design wears it: when the colour rule limits a scene to
+ * some of the palette, the cast is described in those colours — the same
+ * ones styleLock gave the painter for this option. Any other look comes back
+ * untouched (house looks, a free palette, no colour rule). Pure; exported for tests.
+ */
+export function castForScene(s, option = 1) {
+  if (!s?.cast || !hasLock(s) || !s.colorRule) return s;
+  const n = colorCountOf(s.colorRule);
+  if (!n || n >= (s.palette || []).length) return s;
+  const names = paletteFor(s, option).map(colorName);
+  if (!names.length) return s;
+  const cast = Object.fromEntries(Object.entries(s.cast).map(([k, v]) => [k, typeof v === 'string' ? recolorPhrase(v, names) : v]));
+  return { ...s, cast };
+}
+
 const styleLock = (s, option = 1) => {
   if (!hasLock(s)) return '';
   const rules = [...(s.signature || [])];
@@ -997,8 +1043,9 @@ const CAMERA_LOCK =
  */
 export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
   // Same roll as the still, so the motion always names the subject that was
-  // actually painted (one picker, one seed — they cannot drift apart).
-  const s = look ?? styleFor({ specKey, option, weekOf });
+  // actually painted (one picker, one seed — they cannot drift apart) — and
+  // in the colours it was painted in (castForScene).
+  const s = castForScene(look ?? styleFor({ specKey, option, weekOf }), option);
   const CONSTANCY =
     'Colors, saturation and lighting remain exactly constant for the entire duration; no fading, no color drift.';
   if (style === 'eon_connected') {
@@ -1196,7 +1243,7 @@ export function combineSpectacularActs(act1, act2) {
 
 export { CHOREOGRAPHIES, SOLO_MOTIONS, SPECTACULAR_FAMILIES, SPECTACULAR_ARCS, WILD_THEMES };
 export default {
-  colorCountOf, paletteFor, colorName, subjectsFor, isMaterial,
+  colorCountOf, paletteFor, colorName, subjectsFor, isMaterial, recolorPhrase, castForScene,
   buildStillPrompt, buildClosingStillPrompt, buildMotionPrompt, buildSpectacularArcPrompt,
   composeSpectacularMotionPrompt, buildSpectacularAct, combineSpectacularActs, sanitizeMotionPrompt,
   travelFor, choreographyFor, soloMotionFor, arcFor, SPECTACULAR_FAMILIES,
