@@ -157,7 +157,7 @@ test('toLook / isComplete: a row needs a sentence and a full cast', () => {
   assert.equal(isComplete({ style: 'x', cast: { keeper: 'a', hero: 'b' } }), false);
   assert.equal(isComplete({ style: '', cast: { keeper: 'a', hero: 'b', companion: 'c' } }), false);
   const l = toLook({ id: 3, key: 'k', label: 'L', style: 's', cast: { hero: 'h' }, favorite: 1, weight: '2', source_type: 'upload' });
-  assert.deepEqual(l, { id: 3, key: 'k', label: 'L', style: 's', cast: { keeper: '', hero: 'h', companion: '' }, favorite: true, weight: 2, sourceType: 'upload', signature: [], backdrop: '', colorRule: '', palette: [], subjectCount: null, sceneMode: 'subject', material: '', motionSignature: '' });
+  assert.deepEqual(l, { id: 3, key: 'k', label: 'L', style: 's', cast: { keeper: '', hero: 'h', companion: '' }, favorite: true, weight: 2, sourceType: 'upload', signature: [], backdrop: '', colorRule: '', palette: [], subjectCount: null, sceneMode: 'subject', material: '', motionSignature: '', movement: '' });
   // The style lock rides along from the analysis (2026-09-15).
   const locked = toLook({ key: 'k', label: 'L', style: 's', cast: CARD.cast, analysis: { signature: ['coated in paint', ''], backdrop: 'a pale wall', color_rule: 'two colours', palette: ['#ff0000'] } });
   assert.deepEqual(locked.signature, ['coated in paint']);
@@ -1004,4 +1004,126 @@ test('the reference\'s movement reaches the video prompt; editing words never do
   // The analyst is told to describe movement, not editing.
   const { default: analyzeSrc } = await import('node:fs').then((fs) => ({ default: fs.readFileSync(new URL('../src/services/styles/analyze.js', import.meta.url), 'utf8') }));
   assert.match(analyzeSrc, /never the editing: no cuts, transitions, zooms or camera moves/);
+});
+
+
+// ---------------------------------------------------------------------------
+// The reference's movement, in full (2026-11-30)
+// ---------------------------------------------------------------------------
+const COILS = 'Pale stone bodies coil and uncoil over one another, sliding through the gaps between them. The whole mass turns as one, travelling from the edges in toward the centre in a single unbroken flow.';
+
+test('a described movement is the rule for everything that moves, and the stock lines stand down', async () => {
+  const { movementFor, movementBrief, composeSpectacularMotionPrompt } = await import('../src/services/generation/prompts.js');
+  const look = accLook({ motion_signature: 'slow and drifting, serene yet ominous', movement: COILS });
+  assert.equal(look.movement, COILS);
+  assert.equal(movementBrief(look), COILS.replace(/\.$/, ''));
+  // The sentences replace the one-phrase mood.
+  const line = movementFor(look);
+  assert.match(line, /^Everything that moves, moves the way this look moves: Pale stone bodies coil and uncoil/);
+  assert.match(line, /same direction of flow and the same rhythm, played large and never still\. $/);
+  assert.doesNotMatch(line, /slow and drifting/);
+  for (const [style, specKey] of SURFACES3) for (const option of [1, 2, 3]) {
+    const m = buildMotionPrompt({ style, specKey, option, weekOf: 'w', look });
+    assert.match(m, /moves the way this look moves: Pale stone bodies coil/, `${style} ${option}`);
+    assert.match(m, /^Fixed camera, locked-off shot/, 'the camera lock still leads');
+  }
+  // The wrapped story: the movement is stated, and the lines describing some other movement are gone.
+  for (const framed of [true, false]) {
+    const p = composeSpectacularMotionPrompt('The great serpent hunts.', { framed, look });
+    assert.match(p, /The great serpent hunts\. Everything that moves, moves the way this look moves/);
+    assert.match(p, /in constant motion at all times, in this look's own movement/);
+    assert.match(p, /Full energy for the whole clip, all of it in this look's own movement/);
+    assert.doesNotMatch(p, /water flows and ripples|Maximum intensity|explosive turns|Rapid, exciting/);
+    assert.match(p, /One single continuous take/, 'the fixed contract is untouched');
+  }
+  // A style with no described movement keeps the house lines exactly as before.
+  const plain = composeSpectacularMotionPrompt('The falcon dives.', { framed: false, look: accLook({ motion_signature: 'gently ripples' }) });
+  assert.match(plain, /water flows and ripples/);
+  assert.match(plain, /Maximum intensity/);
+  assert.match(plain, /Rapid, exciting, high-energy movement/);
+  assert.match(plain, /this look's own character — gently ripples —/);
+});
+
+test('a sentence about editing is dropped from the movement; a built-in has none', async () => {
+  const { movementFor, movementBrief } = await import('../src/services/generation/prompts.js');
+  const mixed = accLook({ movement: 'Ribbons of cloth unfurl upward in waves. The camera zooms through rapid cuts. Petals swarm outward from the centre.' });
+  assert.equal(movementBrief(mixed), 'Ribbons of cloth unfurl upward in waves. Petals swarm outward from the centre');
+  assert.doesNotMatch(movementFor(mixed), /camera|cuts|zoom/i);
+  // Nothing but editing: falls back to the phrase, or to nothing.
+  assert.equal(movementBrief(accLook({ movement: 'Rapid cuts and zooms.' })), '');
+  assert.equal(movementFor(accLook({ movement: 'Rapid cuts and zooms.' })), '');
+  assert.equal(movementBrief({ style: 'cyberpunk digital art', cast: {}, movement: COILS }), '', 'an unlocked look has no reference to follow');
+  assert.equal(movementBrief(null), '');
+});
+
+test('the analyst card carries the movement, and it is scrubbed and capped', () => {
+  const card = normalizeCard({ style: 'carved stone digital art', cast: { keeper: 'a', hero: 'b', companion: 'c' }, movement: `${COILS} It fills the billboard.` });
+  assert.match(card.analysis.movement, /^Pale stone bodies coil/);
+  assert.doesNotMatch(card.analysis.movement, /billboard/);
+  assert.equal(normalizeCard({ style: 'x digital art', cast: { keeper: 'a', hero: 'b', companion: 'c' }, movement: 'm'.repeat(900) }).analysis.movement.length, 420);
+  assert.equal(normalizeCard({ style: 'x digital art', cast: { keeper: 'a', hero: 'b', companion: 'c' } }).analysis.movement, '');
+});
+
+test('the story director is briefed with the movement only when there is one', async () => {
+  const { movementLine } = await import('../src/services/generation/director.js');
+  assert.equal(movementLine(''), '');
+  assert.equal(movementLine(undefined), '');
+  const line = movementLine(COILS);
+  assert.match(line, /^THE MOVEMENT IS GIVEN\./);
+  assert.match(line, /it moves like this: "Pale stone bodies coil .* unbroken flow\."/);
+  assert.match(line, /Write the whole story IN that movement/);
+  assert.doesNotMatch(line, /\bcamera\b|\bcut\b|\bshot\b/i, 'no shot-list words in the brief');
+});
+
+test('a reel style gets its movement read once, from stored frames, and the look is left alone', async () => {
+  const { ensureMovement, fillMovement, needsMovement } = await import('../src/services/styles/movement.js');
+  const rows = new Map();
+  const repo = {
+    getStyle: async (id) => rows.get(id),
+    updateStyle: async (id, patch) => { rows.set(id, { ...rows.get(id), ...patch }); },
+  };
+  const store = { getBuffer: async (key) => Buffer.from(key) };
+  const row = (id, analysis, extra = {}) => ({ id, key: `k${id}`, label: `L${id}`, style: 's digital art', cast: { keeper: 'a', hero: 'b', companion: 'c' }, source_type: 'link', frame_keys: ['f1', 'f2', 'f3'], analysis: { signature: ['one rule'], source: { isVideo: true, durationS: 12 }, ...analysis }, ...extra });
+  rows.set(1, row(1, {}));
+  let calls = 0;
+  const read = async ({ images, hints }) => { calls += 1; assert.equal(images.length, 3); assert.equal(hints.name, 'L1'); return COILS; };
+  const before = toLook(rows.get(1));
+  assert.equal(needsMovement(before, rows.get(1)), true);
+  const after = await ensureMovement({ look: before, repo, store, read });
+  assert.equal(after.movement, COILS);
+  assert.equal(after.style, before.style, 'the look itself is untouched');
+  assert.equal(rows.get(1).analysis.movement, COILS);
+  assert.ok(rows.get(1).analysis.movement_at);
+  assert.deepEqual(rows.get(1).analysis.signature, ['one rule'], 'the rest of the card is kept');
+  // Second use: already on the card, no second read.
+  await ensureMovement({ look: toLook(rows.get(1)), repo, store, read });
+  assert.equal(calls, 1);
+  // One read per style across a whole batch.
+  rows.set(2, row(2, {}));
+  const looks = new Map([['j1', toLook(rows.get(2))], ['j2', toLook(rows.get(2))], ['j3', null]]);
+  const read2 = async () => { calls += 1; return COILS; };
+  await fillMovement(looks, { repo, store, read: read2 });
+  assert.equal(calls, 2);
+  assert.equal(looks.get('j1').movement, COILS);
+  assert.equal(looks.get('j2').movement, COILS);
+  assert.equal(looks.get('j3'), null);
+  // Never read: a still reference, a built-in, a style with one frame.
+  rows.set(3, row(3, { source: { isVideo: false } }));
+  rows.set(4, row(4, {}, { source_type: 'builtin' }));
+  rows.set(5, row(5, {}, { frame_keys: ['f1'] }));
+  for (const id of [3, 4, 5]) {
+    const l = await ensureMovement({ look: toLook(rows.get(id)), repo, store, read: async () => { throw new Error('must not be called'); } });
+    assert.equal(l.movement, '', `style ${id}`);
+  }
+  // A failed read changes nothing and is tried again next time; an empty answer is remembered.
+  rows.set(6, row(6, {}));
+  assert.equal((await ensureMovement({ look: toLook(rows.get(6)), repo, store, read: async () => null })).movement, '');
+  assert.equal(rows.get(6).analysis.movement_at, undefined);
+  await ensureMovement({ look: toLook(rows.get(6)), repo, store, read: async () => '' });
+  assert.ok(rows.get(6).analysis.movement_at);
+  assert.equal(needsMovement(toLook(rows.get(6)), rows.get(6)), false);
+  // A store that throws never breaks the batch.
+  rows.set(7, row(7, {}));
+  const l7 = toLook(rows.get(7));
+  assert.equal(await ensureMovement({ look: l7, repo, store: { getBuffer: async () => { throw new Error('gone'); } }, read }), l7);
 });

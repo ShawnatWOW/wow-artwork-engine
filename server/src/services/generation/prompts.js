@@ -1260,8 +1260,34 @@ const CAMERA_LOCK =
 //    "transitions" describe how the reel was cut, and those words in a
 //    motion prompt are what made the video model cut and reframe (2026-08-14).
 const EDIT_WORDS = /\b(cuts?|cutting|transitions?|zooms?|zooming|pans?|panning|shots?|montage|edits?|editing|camera|jump|fades?|dissolves?|wipes?|frames?|framing)\b/i;
-/** The style card's movement as one motion-prompt sentence, or ''. Pure; exported for tests. */
+// THE REFERENCE'S MOVEMENT, IN FULL (Shawn, 2026-11-30, on the first video
+// made from a reel style: "there's a lack of motion… it should also take
+// inspo from the movement and motion of the style references"). The phrase
+// above was all that crossed over — for that reel, "slow and drifting, serene
+// yet ominous": a mood, one clause in a 3,000-character prompt whose every
+// other line asked for the house chase at maximum intensity. The style card
+// now carries two or three sentences on WHAT moves, HOW, WHICH WAY and in
+// what RHYTHM (analyze.js `movement`), and they are used three ways: the
+// story director writes the story in that movement (director.js), the motion
+// prompt states it as the rule for everything that moves, and the stock
+// lines that describe some other movement (water, plants, near-misses,
+// explosive turns) stand down. Speed words are left out by the analyst, so
+// the house tempo and the reference's movement no longer argue.
+const sentencesOf = (text) => String(text || '').split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+/** The card's movement description with editing sentences dropped, or ''. Pure; exported for tests. */
+export function movementBrief(s) {
+  if (!hasLock(s)) return '';
+  const kept = sentencesOf(s?.movement).filter((x) => !EDIT_WORDS.test(x));
+  return kept.join(' ').replace(/[.\s]+$/, '');
+}
+/** The style card's movement as one motion-prompt passage, or ''. Pure; exported for tests. */
 export function movementFor(s) {
+  const brief = movementBrief(s);
+  if (brief) {
+    return `Everything that moves, moves the way this look moves: ${brief}. That is the movement of every ` +
+      `character and of the scenery itself, from the first moment to the last — the same kind of motion, ` +
+      `the same direction of flow and the same rhythm, played large and never still. `;
+  }
   const sig = String(s?.motionSignature || '').trim().replace(/[.\s]+$/, '');
   if (!hasLock(s) || !sig || EDIT_WORDS.test(sig)) return '';
   return `The movement has this look's own character — ${sig.charAt(0).toLowerCase()}${sig.slice(1)} — ` +
@@ -1360,6 +1386,7 @@ export function composeSpectacularMotionPrompt(story, { framed = true, look = nu
   // The look is optional (stored stories are re-wrapped without one); with it,
   // a reference's own movement and a muted palette are honoured.
   const constancy = mutedLook(look) ? CONSTANCY_MUTED : CONSTANCY_SPEC;
+  const own = Boolean(movementBrief(look));
   const shared =
     `${CAMERA_LOCK} One single continuous take for the entire clip — no cuts, no shot changes, ` +
     `no new angles, no transitions of any kind, ever. ` +
@@ -1369,10 +1396,22 @@ export function composeSpectacularMotionPrompt(story, { framed = true, look = nu
     `${s}${s && !s.endsWith('.') ? '.' : ''} ${movementFor(look)}` +
     `Every character is in motion at every single moment of the clip — none of them ever stands still, ` +
     `poses, hovers or waits; even while one leads the action the others keep moving through the scene. ` +
-    `The environment is a character too: the ENTIRE scene is in constant vigorous motion at all times — ` +
-    `water flows and ripples, plants sway and whip, drips run, clouds and mist churn, light pulses and ` +
-    `streams — the scenery visibly reacts to every character that passes through it; no region of the ` +
-    `picture is ever calm or frozen; every pixel is alive. `;
+    // A look with its own movement: the stock examples (water, plants, drips)
+    // describe a different world's motion, so they stand down for it.
+    (own
+      ? `The environment is a character too: the ENTIRE scene is in constant motion at all times, in this ` +
+        `look's own movement — the scenery visibly reacts to every character that passes through it; no ` +
+        `region of the picture is ever calm or frozen; every part of it is alive. `
+      : `The environment is a character too: the ENTIRE scene is in constant vigorous motion at all times — ` +
+        `water flows and ripples, plants sway and whip, drips run, clouds and mist churn, light pulses and ` +
+        `streams — the scenery visibly reacts to every character that passes through it; no region of the ` +
+        `picture is ever calm or frozen; every pixel is alive. `);
+  // The closing energy line. With a movement of its own, the piece is driven
+  // hard IN that movement rather than by chase vocabulary that contradicts it.
+  const energy = own
+    ? `Full energy for the whole clip, all of it in this look's own movement — the picture is never ` +
+      `static, never calm, never jittery.`
+    : `Rapid, exciting, high-energy movement — never static, never jittery.`;
   const margins =
     `The picture may sit letterboxed between pure black margins above and below; those margins are outside ` +
     `the picture entirely — dead space that stays pure black for the whole clip; nothing ever enters, ` +
@@ -1389,7 +1428,7 @@ export function composeSpectacularMotionPrompt(story, { framed = true, look = nu
       `within the picture, never clipped by the image's edge, never filling the whole screen. ` +
       margins +
       `${FRAME_MOTION_RULE} ` +
-      `Rapid, exciting, high-energy movement — never static, never jittery. ${constancy}`;
+      `${energy} ${constancy}`;
   }
   // BORDERLESS track (Shawn, 2026-08-18): full-bleed cinematography — no frame
   // to protect, so characters may sweep in and out across the picture's edges
@@ -1403,9 +1442,10 @@ export function composeSpectacularMotionPrompt(story, { framed = true, look = nu
     `No single character ever fills the whole screen or blots out the scene — even at its closest ` +
     `and largest, the world around it stays visible. ` +
     margins +
-    `Maximum intensity: this is the most kinetic, most breathtaking version of this scene possible — ` +
-    `relentless speed, dramatic near-misses, explosive turns, the whole world surging with the story. ` +
-    `Rapid, exciting, high-energy movement — never static, never jittery. ${constancy}`;
+    (own ? '' :
+      `Maximum intensity: this is the most kinetic, most breathtaking version of this scene possible — ` +
+      `relentless speed, dramatic near-misses, explosive turns, the whole world surging with the story. `) +
+    `${energy} ${constancy}`;
 }
 
 export function buildSpectacularArcPrompt({ specKey, option, weekOf, framed = true, look } = {}) {
@@ -1481,7 +1521,7 @@ export function combineSpectacularActs(act1, act2) {
 
 export { CHOREOGRAPHIES, SOLO_MOTIONS, SPECTACULAR_FAMILIES, SPECTACULAR_ARCS, WILD_THEMES };
 export default {
-  colorCountOf, paletteFor, colorName, sceneColours, subjectsFor, isMaterial, materialKind, movementFor,
+  colorCountOf, paletteFor, colorName, sceneColours, subjectsFor, isMaterial, materialKind, movementFor, movementBrief,
   recolorPhrase, castForScene,
   buildStillPrompt, buildClosingStillPrompt, buildMotionPrompt, buildSpectacularArcPrompt,
   composeSpectacularMotionPrompt, buildSpectacularAct, combineSpectacularActs, sanitizeMotionPrompt,

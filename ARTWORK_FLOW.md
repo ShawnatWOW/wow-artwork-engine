@@ -556,3 +556,24 @@ Same interface: the output URL is the first frame Seedance animates.
 - **08-18 (production mode):** iteration mode over — spectaculars back to the full 30s
   piece and Topaz 4K upscale re-enabled for real deliveries (~$16.20/render).
   `GEN_SPECTACULAR_DURATION_S=10` + `FAL_UPSCALE=0` bring back cheap iteration rounds.
+
+## The reference's movement (2026-11-30)
+
+The first video made from a reel style (the serpent Spectacular) came back with the note: "there's a lack of motion… it should also take inspo from the movement and motion of the style references." The style had carried over the reel's colours and subject, and almost nothing of how it moved.
+
+What was wrong:
+
+- The style card held one short phrase about movement. For that reel it read "slow and drifting, serene yet ominous": a mood, with nothing about what moves, which way, or in what rhythm.
+- That phrase was one clause in a 3,000-character video prompt. Every other line asked for the house chase at maximum intensity, so the video was told "slow and drifting" and "explosive, relentless" at once.
+- The story writer, which scripts the action from the finished still, was never told how the reference moves.
+
+What changed:
+
+1. **The card describes the movement.** The analyst writes a new `movement` field: two or three sentences on what moves, how, in which direction, and in what rhythm. It describes the kind of movement and leaves speed out, so it no longer argues with the house tempo. Editing and camera words stay banned, as before.
+2. **The story is written in that movement.** `directStory` receives it (`movementLine`) and builds the plot out of it.
+3. **The video prompt states it as the rule** for every character and the scenery (`movementFor`), and the stock lines that describe some other movement (water, plants, near-misses, explosive turns, "maximum intensity") stand down for that style (`composeSpectacularMotionPrompt`). The camera lock, the one-take rule, the frame rules and the colour rules are unchanged.
+4. **Older styles fill themselves in.** A reel style read before this date has no `movement`. The first batch that uses it reads the movement from the frames already stored (`styles/movement.js`), saves it on the card and carries on. That is one small vision call per style, once, about two cents. It asks only that one question, so the style's look is not rewritten. A still-image style, a built-in style, and a failed read are all left exactly as they were.
+
+Not changed, deliberately: the camera stays locked, so a reel whose appeal is the camera travelling does not carry that over; tempo stays the house's; built-in styles and styles made from a still image produce the same prompts as before.
+
+A design made before this date keeps its stored video prompt. To get the new movement on an existing design, make a new design in that style.

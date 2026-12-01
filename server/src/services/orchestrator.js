@@ -28,10 +28,11 @@ import * as qaModule from './qa.js';
 import { planJobs, POST, SURFACES, SPECS } from './generation/catalog.js';
 import {
   buildStillPrompt, buildClosingStillPrompt, buildMotionPrompt,
-  composeSpectacularMotionPrompt, combineSpectacularActs, sanitizeMotionPrompt,
+  composeSpectacularMotionPrompt, combineSpectacularActs, sanitizeMotionPrompt, movementBrief,
   castList,
 } from './generation/prompts.js';
 import { loadLibrary, parsePicks, resolveLook, excludeFor } from './styles/library.js';
+import { fillMovement } from './styles/movement.js';
 import { STYLE_POOL } from './generation/prompts.js';
 import { directStory } from './generation/director.js';
 import { refineTweak } from './generation/tweak.js';
@@ -164,6 +165,8 @@ export async function runWeek({ weekOf, triggeredBy = 'manual', styles, onStart,
   await onStart?.(run);
   const promptSeed = `${week}#run${run.id}`;
   const looks = assignLooks({ library, jobs, weekOf: promptSeed, picks: parsePicks(styles), previous });
+  // A reel style used for the first time gets its movement read now (styles/movement.js).
+  await fillMovement(looks, { repo, store, read: deps.readMovement });
   logger.info({ runId: run.id, weekOf: week, options: jobs.length, mode: providers.mode || config.generationMode, looks: [...looks.values()].map((l) => l?.key) }, 'Phase 1 (stills) started');
 
   const workDir = deps.workDir || (await mkdtemp(path.join(os.tmpdir(), `wae-still-${run.id}-`)));
@@ -313,6 +316,8 @@ async function generateStill(job, ctx) {
         imageUrl: referenceUrl, framed,
         // The director sees the style card too (the image wins on conflict).
         style: rolled?.style, cast: rolled ? castList(rolled).filter(Boolean).join(', ') : undefined,
+        // How the style's reference moves — the story is written in it (2026-11-30).
+        movement: movementBrief(rolled) || undefined,
       });
       // The look rides along so a reference's own movement and a muted palette
       // reach the video too (style review 2026-11-29).
@@ -553,6 +558,8 @@ export async function regenerateStills({ runId, surfaceKey, styleKey, styles, tr
     previous: () => toRetire.map((a) => a.style_key).filter(Boolean),
     slotsPerSurface: jobs.length,
   });
+  // A reel style used for the first time gets its movement read now (styles/movement.js).
+  await fillMovement(looks, { repo, store, read: deps.readMovement });
   logger.info({ runId, surface: surfaceKey, attempt, options: jobs.length, kept: mine.length - toRetire.length, triggeredBy, mode: providers.mode || config.generationMode, looks: [...looks.values()].map((l) => l?.key) }, 'Per-surface regenerate started');
 
   const workDir = deps.workDir || (await mkdtemp(path.join(os.tmpdir(), `wae-regen-${runId}-`)));
@@ -633,6 +640,8 @@ export async function addStills({ runId, surfaceKey, count = 1, styleKey, trigge
     taken: { [surface.style]: surfaceStyleKeys(mine, surface.style) },
     slotsPerSurface: jobs.length,
   });
+  // A reel style used for the first time gets its movement read now (styles/movement.js).
+  await fillMovement(looks, { repo, store, read: deps.readMovement });
   logger.info({ runId, surface: surfaceKey, firstSlot, adding: jobs.length, triggeredBy, mode: providers.mode || config.generationMode, looks: [...looks.values()].map((l) => l?.key) }, 'Add designs started');
 
   const workDir = deps.workDir || (await mkdtemp(path.join(os.tmpdir(), `wae-add-${runId}-`)));
@@ -708,6 +717,8 @@ export async function regenerateStill({ artworkId, styleKey, triggeredBy = 'dash
     previous: () => [still.style_key].filter(Boolean),
     slotsPerSurface: 1,
   });
+  // A reel style used for the first time gets its movement read now (styles/movement.js).
+  await fillMovement(looks, { repo, store, read: deps.readMovement });
   logger.info({ runId: run.id, artworkId, surface: surface.key, option, triggeredBy, mode: providers.mode || config.generationMode, look: looks.get(job)?.key }, 'Per-design regenerate started');
 
   const workDir = deps.workDir || (await mkdtemp(path.join(os.tmpdir(), `wae-regen1-${run.id}-`)));
