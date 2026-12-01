@@ -46,6 +46,9 @@ export function toLook(row) {
     // How the reference MOVES, in the analyst's words (style review
     // 2026-11-29): prompts.movementFor writes it into the motion prompt.
     motionSignature: String(an.motion_signature || '').trim(),
+    // The fuller account (2026-11-30): what moves, how, which way and in
+    // what rhythm. Empty until a style is (re-)read on or after that date.
+    movement: String(an.movement || '').trim(),
   };
 }
 

@@ -49,14 +49,34 @@ Return STRICT JSON {"story":"<one flowing present-tense paragraph>"}.`;
 const BANNED = /\b(\d+\s*(?:seconds?|s\b))|(cut(?:s|ting)? to)|\bshot\b|\bscene (?:two|2)\b|\bact \d\b|\bcamera\b|\btransition\b/i;
 
 /**
+ * The reference's movement as a brief for the director, or ''. The story
+ * used to be written from the still alone, so every video moved as a house
+ * chase whatever the style's reference did. With this, what happens is still
+ * the director's; HOW everything moves is the reference's. Pure; exported
+ * for tests.
+ */
+export function movementLine(movement) {
+  const m = String(movement || '').trim().replace(/[.\s]+$/, '');
+  if (!m) return '';
+  return `THE MOVEMENT IS GIVEN. This style was taken from a moving reference, and it moves like this: "${m}." ` +
+    'Write the whole story IN that movement: every character and every piece of scenery moves that way — the same ' +
+    'kind of motion, the same direction of flow, the same rhythm — and the plot is built out of it, so the drama, ' +
+    'the pursuit and the payoff all happen through this movement rather than through generic darting, dodging and ' +
+    'exploding. Name the movement in the story\'s own verbs from the first words to the last. Keep the full energy ' +
+    'the brief asks for: this movement played large, constantly, with nothing at rest. ';
+}
+
+/**
  * Ask the vision LLM for a story paragraph grounded in the actual still.
- * @param {{ imageUrl: string|null, cast?: string, style?: string, framed?: boolean }} o
+ * @param {{ imageUrl: string|null, cast?: string, style?: string, framed?: boolean, movement?: string }} o
+ *   movement = how the style's reference moves (prompts.movementBrief). When
+ *   given, the story is written IN that movement (Shawn, 2026-11-30).
  *   framed=false directs a borderless full-bleed piece (split tracks,
  *   2026-08-18): free edge entries/exits, maximum intensity, no frame talk.
  * @returns {Promise<string|null>} the story paragraph, or null on ANY failure
  *   or rule violation (caller falls back to the template story). Never throws.
  */
-export async function directStory({ imageUrl, cast, style, framed = true } = {}) {
+export async function directStory({ imageUrl, cast, style, framed = true, movement } = {}) {
   const { apiKey, baseUrl, directorModel } = config.openai;
   if (!apiKey || !imageUrl) return null;
   try {
@@ -75,7 +95,7 @@ export async function directStory({ imageUrl, cast, style, framed = true } = {})
                 type: 'text',
                 text: `This is the still that will be animated${style ? ` (art style: ${style})` : ''}.` +
                   `${cast ? ` The intended cast was: ${cast} — but trust the IMAGE over this list.` : ''} ` +
-                  'Write the story paragraph. JSON only.',
+                  `${movementLine(movement)}Write the story paragraph. JSON only.`,
               },
               { type: 'image_url', image_url: { url: imageUrl } },
             ],
@@ -98,4 +118,4 @@ export async function directStory({ imageUrl, cast, style, framed = true } = {})
   }
 }
 
-export default { directStory };
+export default { directStory, movementLine };
