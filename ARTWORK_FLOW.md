@@ -577,3 +577,12 @@ What changed:
 Not changed, deliberately: the camera stays locked, so a reel whose appeal is the camera travelling does not carry that over; tempo stays the house's; built-in styles and styles made from a still image produce the same prompts as before.
 
 A design made before this date keeps its stored video prompt. To get the new movement on an existing design, make a new design in that style.
+
+## EON movement and the single accent colour (2026-12-03)
+
+Two gaps seen on the first design made after the movement change (a single EON design in a reel style):
+
+1. **EON video prompts carried two movements.** Only the Spectacular composer stood its stock lines down. The EON prompts (`buildMotionPrompt`, single and connected) kept theirs ("rippling and swirling", "light trails", "Relentless, high-velocity", the stock choreography) right next to the reference's movement. Now, for a style that has a `movement`, the EON prompts describe the scene moving "in this look's own movement" and the stock lines are left out. The structure is unchanged: the locked camera, the journey from one side of the frame to the other on the connected format, the always-moving rule, the seam and colour-constancy rules.
+2. **A singled-out colour was painted as half the picture.** A colour rule such as "two colors per frame: white and one muted red" counts and names its colours, so the painter was told only "use these colours". The red came out as the background, as ribbons and as splatter, where the reference has one small red figure. A counted rule that singles one colour out ("one muted red", "a single gold") now marks that colour as the accent (`sceneColours` → `accent`): it appears once, on one small element, never as the background or as streaks.
+
+Looks with no `movement`, built-in looks, and colour rules that single nothing out produce the same prompts as before. Designs made before this date keep their stored prompts.

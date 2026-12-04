@@ -643,6 +643,20 @@ export function paletteFor(s, option = 1) {
 // Colours a rule can name outright ("two colors: black and white only").
 const RULE_COLOUR = /\b(red|orange|yellow|green|blue|purple|violet|pink|magenta|cyan|teal|turquoise|indigo|crimson|scarlet|black|white|gr[ae]y|gold|golden|silver|copper|bronze|brown|beige|cream|ivory|amber|ochre|olive|navy|cobalt|emerald|ruby|lavender|peach|coral|maroon|burgundy|charcoal|khaki|rust|terracotta|mustard|aqua|azure|fuchsia|mauve|sepia)s?\b/gi;
 const namedInRule = (rule) => new Set((String(rule || '').match(RULE_COLOUR) || []).map((w) => w.toLowerCase().replace(/s$/, ''))).size;
+// A counted rule that singles one of its colours out ("two colors per frame:
+// white and one muted red", "black, white and a single gold"): that colour is
+// an accent, not an equal half of the picture. Read as two equal colours, the
+// Serpent look came out with a red background, red ribbons and red splatter
+// where its reference has one small dark-red figure (batch 52, 2026-11-30).
+// The count that LEADS the rule is skipped — "one" must sit further in.
+const SINGLED_OUT = new RegExp(
+  `\\b(?:one|a single|single|a lone)\\s+((?:[a-z-]+\\s+){0,2}?(?:${RULE_COLOUR.source.replace(/^\\b\(|\)s\?\\b$/g, '')}))\\b`, 'i');
+const singledOut = (rule) => {
+  const text = String(rule || '');
+  const lead = COUNT_LEAD.exec(text);
+  const m = SINGLED_OUT.exec(lead ? text.slice(lead[0].length) : text);
+  return m ? m[1].trim().toLowerCase() : '';
+};
 // How strongly coloured a palette entry is, 0 (grey) to 1 (pure hue).
 const chromaOf = (hex) => {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
@@ -669,7 +683,10 @@ export function sceneColours(s, option = 1) {
   const rule = String(s?.colorRule || '');
   const pal = distinctByName(s?.palette || []);
   const n = colorCountOf(rule);
-  if (n && namedInRule(rule) >= n) return { mode: 'named', names: [] };
+  if (n && namedInRule(rule) >= n) {
+    const accent = n >= 2 ? singledOut(rule) : '';
+    return accent ? { mode: 'named', names: [], accent } : { mode: 'named', names: [] };
+  }
   if (n && n < pal.length) return { mode: 'limited', names: paletteFor(s, option).map(colorName) };
   const names = pal.slice(0, 5).map(colorName);
   if (!n && ACCENT_RULE.test(rule) && pal.length > 1) {
@@ -807,7 +824,14 @@ const styleLock = (s, option = 1) => {
     const c = sceneColours(s, option);
     const list = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(''));
     let tail = '';
-    if (c.mode === 'named') tail = ' — only the colours this rule names, nothing else';
+    if (c.mode === 'named') {
+      tail = ' — only the colours this rule names, nothing else';
+      if (c.accent) {
+        tail += `; ${c.accent} is the one accent: it appears once, on a single small element, ` +
+          `and nowhere else — never the background, never ribbons, streaks, splatter, shards or a wash over the scene; ` +
+          `everything else in the picture is the other colour`;
+      }
+    }
     else if (c.mode === 'limited' && c.names.length) tail = ` — this scene uses only ${c.names.join(' and ')}, nothing else`;
     else if (c.mode === 'accent') {
       tail = ` — the picture is ${list(c.names)}, with ${c.accent} as its one accent colour: ` +
@@ -1305,16 +1329,26 @@ export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
   const s = castForScene(look ?? styleFor({ specKey, option, weekOf }), option);
   const CONSTANCY =
     'Colors, saturation and lighting remain exactly constant for the entire duration; no fading, no color drift.';
+  // A look that carries its reference's movement (movementBrief) moves in
+  // THAT movement on the EON formats too. The stock lines describe some other
+  // movement (swirls, vortexes, light trails, explosions) and used to sit
+  // right next to the reference's — design 699 was told both (2026-11-30).
+  // The structure stays: the journey across the frame, the always-moving rule.
+  const own = Boolean(movementBrief(s));
   if (style === 'eon_connected') {
     const tr = travelFor(option);
-    const acts = choreographyFor({ specKey, option, weekOf })(s.cast.hero, tr);
+    const acts = own
+      ? `${s.cast.hero} travels from the ${tr.start} third of the frame to the ${tr.end} edge in this look's own movement, and the whole scene moves with it`
+      : choreographyFor({ specKey, option, weekOf })(s.cast.hero, tr);
     return `${CAMERA_LOCK} Choreographed whole-scene motion: ${acts}. ${movementFor(s)}` +
       `The journey starts in the ${tr.start} third of the frame in the very first frame and finishes at the ` +
       `${tr.end} edge of the frame only in the final frame; the subject stays inside the frame and keeps ` +
-      `fluid, continuous motion the whole time — it never stops or hovers in place, and the journey ` +
-      `accelerates in surges, each act more kinetic than the one before. ` +
+      `fluid, continuous motion the whole time — it never stops or hovers in place` +
+      (own ? '. ' : `, and the journey accelerates in surges, each act more kinetic than the one before. `) +
       `Critically: the entire background is in constant motion at all times — not calm or steady. ` +
-      `The background environment swirls, ripples, flows, shifts, and evolves continuously in sync with the subject's journey; ` +
+      (own
+        ? `The background moves continuously in this look's own movement, in step with the subject's journey; `
+        : `The background environment swirls, ripples, flows, shifts, and evolves continuously in sync with the subject's journey; `) +
       `every pixel of the composition is active. The entire scene is kinetic and alive, never static or passive. ` +
       `${NO_SEAMS} ${CONSTANCY}`;
   }
@@ -1324,9 +1358,15 @@ export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
     // would describe a frame that isn't there.
     return buildSpectacularArcPrompt({ specKey, option, weekOf, framed: option === 1, look: s });
   }
-  const solo = soloMotionFor({ specKey, option, weekOf })(s.cast.hero);
-  return `${CAMERA_LOCK} Vivid ambient motion: ${solo}. ${movementFor(s)}` +
-    `${NO_SEAMS} Relentless, high-velocity, premium movement — never static, never jittery. ${CONSTANCY}`;
+  const solo = own
+    ? `${s.cast.hero} holds the near foreground and moves in this look's own movement, while the whole scene around it moves the same way — every part of the frame is alive`
+    : soloMotionFor({ specKey, option, weekOf })(s.cast.hero);
+  return `${CAMERA_LOCK} ${own ? 'Whole-scene motion' : 'Vivid ambient motion'}: ${solo}. ${movementFor(s)}` +
+    `${NO_SEAMS} ` +
+    (own
+      ? `Full energy for the whole clip, all of it in this look's own movement — never static, never calm, never jittery. `
+      : `Relentless, high-velocity, premium movement — never static, never jittery. `) +
+    CONSTANCY;
 }
 
 // Spectacular color rule: scenes TRANSFORM on purpose (Scott: "scenes
