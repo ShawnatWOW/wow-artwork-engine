@@ -1127,3 +1127,41 @@ test('a reel style gets its movement read once, from stored frames, and the look
   const l7 = toLook(rows.get(7));
   assert.equal(await ensureMovement({ look: l7, repo, store: { getBuffer: async () => { throw new Error('gone'); } }, read }), l7);
 });
+
+test('EON videos move in the reference\'s movement; the stock motion lines stand down', () => {
+  const look = {
+    signature: ['sculptures in matte marble white'], backdrop: 'a labyrinth of coils',
+    colorRule: 'two colors per frame: white and one muted red', palette: ['#FFFFFF', '#7D1111'],
+    movement: 'Pale coils uncoil from the tangle, heads dipping and weaving inward. They converge in waves.',
+    cast: { hero: 'a marble serpent' },
+  };
+  const job = { specKey: 'eon_master_pod', option: 1, weekOf: '2026-11-30' };
+  const single = buildMotionPrompt({ ...job, style: 'eon_single', look });
+  assert.match(single, /heads dipping and weaving inward/);
+  assert.match(single, /in this look's own movement/);
+  assert.doesNotMatch(single, /Relentless, high-velocity|swirl|vortex|light trails|kaleidoscopic|fractals|ricochet/i);
+  const connected = buildMotionPrompt({ ...job, style: 'eon_connected', look });
+  assert.match(connected, /heads dipping and weaving inward/);
+  assert.match(connected, /The journey starts in the/);
+  assert.doesNotMatch(connected, /swirls, ripples|accelerates in surges|barrel-roll|detonat|figure-eight/i);
+  // A look with no movement of its own keeps the house lines exactly.
+  const plain = { ...look, movement: '' };
+  assert.match(buildMotionPrompt({ ...job, style: 'eon_single', look: plain }), /Relentless, high-velocity/);
+  assert.match(buildMotionPrompt({ ...job, style: 'eon_connected', look: plain }), /accelerates in surges/);
+});
+
+test('a counted colour rule that singles one colour out makes it a small accent', async () => {
+  const { sceneColours } = await import('../src/services/generation/prompts.js');
+  assert.deepEqual(sceneColours({ colorRule: 'two colors per frame: white and one muted red', palette: ['#FFFFFF', '#7D1111'] }),
+    { mode: 'named', names: [], accent: 'muted red' });
+  assert.equal(sceneColours({ colorRule: 'three colours: black, white and a single gold', palette: ['#000000', '#ffffff', '#d4af37'] }).accent, 'gold');
+  // Rules that single nothing out are read as before.
+  assert.deepEqual(sceneColours({ colorRule: 'two colors: black and white only', palette: ['#000000', '#ffffff'] }), { mode: 'named', names: [] });
+  assert.equal(sceneColours({ colorRule: 'one flat colour', palette: ['#000000', '#ffffff'] }).mode, 'limited');
+  const still = buildStillPrompt({
+    style: 'eon_single', specKey: 'eon_master_pod', option: 1, weekOf: '2026-11-30',
+    look: { signature: ['sculptures in matte marble white'], backdrop: 'a labyrinth of coils', colorRule: 'two colors per frame: white and one muted red', palette: ['#FFFFFF', '#7D1111'], cast: { hero: 'a marble serpent' } },
+  });
+  assert.match(still, /muted red is the one accent: it appears once, on a single small element/);
+  assert.match(still, /never the background/);
+});
