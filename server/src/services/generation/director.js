@@ -65,7 +65,8 @@ export function movementLine(movement) {
     'exploding. Name the movement in the story\'s own verbs from the first words to the last. Keep the full energy ' +
     'the brief asks for: this movement played large, constantly, with nothing at rest. ' +
     'It is a way of moving, not a cast list: only what is in the still performs it. If the description mentions ' +
-    'any object, figure or place that is not in the still, ignore that part — never add it to the story. ';
+    'any object, figure or place that is not in the still, ignore that part — never add it to the story. ' +
+    'The still\'s main subject stays the main subject, in view, to the end: no new creature, head or figure appears. ';
 }
 
 /**

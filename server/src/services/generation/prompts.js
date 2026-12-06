@@ -1315,7 +1315,10 @@ export function movementFor(s) {
       // a floor that the movement note mentioned and the design never had).
       `That is HOW things move, not WHAT is in the picture: it is performed only by what is already in the ` +
       `first frame. Nothing new enters the scene, nothing in it is replaced, and it stays the same ` +
-      `scene with the same subjects for the whole clip. `;
+      `scene with the same subjects for the whole clip. The main subject of the first frame stays the main ` +
+      // Video 711 grew a second, smaller head in the centre and let it take over.
+      `subject, in view and recognisable, to the last frame: no second creature, head, face or figure ` +
+      `appears, and nothing else takes its place at the centre of attention. `;
   }
   const sig = String(s?.motionSignature || '').trim().replace(/[.\s]+$/, '');
   if (!hasLock(s) || !sig || EDIT_WORDS.test(sig)) return '';

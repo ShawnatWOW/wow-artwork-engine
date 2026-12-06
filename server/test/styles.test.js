@@ -1200,3 +1200,14 @@ test('the movement is a way of moving, not a cast list; older notes are read aga
   assert.equal(l2.movement, 'Old note about a figure.');
   assert.equal(rows.get(2).analysis.movement_v, undefined);
 });
+
+test('movement: the video keeps the still\'s main subject and adds no second one', async () => {
+  const { movementFor } = await import('../src/services/generation/prompts.js');
+  const { movementLine } = await import('../src/services/generation/director.js');
+  const { MOVEMENT_VERSION } = await import('../src/services/styles/analyze.js');
+  assert.ok(MOVEMENT_VERSION >= 3);
+  const line = movementFor(accLook({ movement: 'Everything coils and weaves inward in one unbroken flow, rippling in overlapping waves.' }));
+  assert.match(line, /main subject of the first frame stays the main subject/);
+  assert.match(line, /no second creature, head, face or figure appears/);
+  assert.match(movementLine('Everything coils inward in one unbroken flow.'), /no new creature, head or figure appears/);
+});

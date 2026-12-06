@@ -596,3 +596,10 @@ The first video made in a reel's own movement (a single EON design in a serpent 
 3. **Older notes are read again once.** Notes carry a version (`movement_v`). A note in the earlier wording is re-read from the stored frames the next time the style is used, about two cents, the same way a missing note is filled in. A failed read keeps the old note and tries again next time.
 
 Designs made before this date keep their stored video prompts.
+
+## The movement has no cast (2026-12-06)
+
+Video 711 (serpent style, single EON) no longer added the reference's objects, but it invented a small second head in the centre and let it take over from the approved design's subject. Cause: the generic movement note still gave the forms roles ("converge around a smaller central form"), and the video supplied a form to fill the role.
+
+- The movement note is now written with no cast: it never singles one form out from the rest and gives directions relative to the picture (inward, downward, toward the centre), not relative to another form. `MOVEMENT_VERSION` is 3, so older notes are re-read once on next use.
+- The video prompt and the story writer now say the first frame's main subject stays the main subject, in view, to the last frame, and no second creature, head, face or figure appears.
