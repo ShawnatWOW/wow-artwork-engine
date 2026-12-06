@@ -1211,3 +1211,15 @@ test('movement: the video keeps the still\'s main subject and adds no second one
   assert.match(line, /no second creature, head, face or figure appears/);
   assert.match(movementLine('Everything coils inward in one unbroken flow.'), /no new creature, head or figure appears/);
 });
+
+test('movement: every EON video demands real travel and a payoff, whatever the reference\'s pace', async () => {
+  const { buildMotionPrompt, realMovementFor } = await import('../src/services/generation/prompts.js');
+  assert.match(realMovementFor('a serpent'), /a serpent physically travels/);
+  const own = accLook({ movement: 'Everything coils and weaves inward in one unbroken flow, rippling in overlapping waves.' });
+  for (const look of [own, undefined]) {
+    const single = buildMotionPrompt({ style: 'eon_single', specKey: 'eon_master_pod', option: 1, weekOf: '2026-12-07', look });
+    assert.match(single, /Real movement, not movement in place/);
+    assert.match(single, /builds to one clear payoff/);
+    assert.match(single, /on the spot does not count as movement/);
+  }
+});

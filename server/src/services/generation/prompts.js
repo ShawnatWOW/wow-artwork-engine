@@ -1268,6 +1268,27 @@ export function sanitizeMotionPrompt(prompt) {
 // clause sat dead last in a ~150-word prompt and named only zoom/pan — not
 // dolly or push-in, which is exactly the drift that was eating the painted
 // frame (Scott, 2026-08-07).
+// REAL MOVEMENT (Shawn, 2026-12-06, on video 714: "just snakes slithering left
+// and right, but they never reveal the snakes, and nothing ever happens").
+// Movement must always be noticeable: actual travel and an event, never a
+// subject standing in place and appearing to move. A slow reference sets the
+// CHARACTER of the motion, never its size. Applies to every look.
+const NOT_IN_PLACE =
+  'Swaying, rippling, breathing, shimmering or sliding back and forth on the spot does not count as movement. ' +
+  'The pace of this look sets the character of the motion, never its size: even a slow, flowing movement is ' +
+  'played large enough to be obvious at a glance from far away.';
+/** The travel-and-payoff rule for a standalone piece. Pure; exported for tests. */
+export function realMovementFor(hero) {
+  return `Real movement, not movement in place: ${hero} physically travels — its whole body changes position, ` +
+    `crossing at least half of the picture over the clip, and where it is and how it is posed at the end are ` +
+    `plainly different from the start. The surroundings travel too, streaming through the frame in one clear ` +
+    `direction rather than shimmering where they are. Something happens: the clip builds to one clear payoff in ` +
+    `its final third — ${hero} turns toward the viewer and reveals itself fully, its face or front coming into ` +
+    `full view, large and unmistakable — so the first frame and the last frame are two different moments. ` +
+    `Parts of ${hero} that begin outside the frame may come into view: that is the same subject revealing ` +
+    `itself, not something new. ${NOT_IN_PLACE} `;
+}
+
 const CAMERA_LOCK =
   'Fixed camera, locked-off shot: the camera holds fixed framing for the entire clip — ' +
   'no dolly, no push-in, no pull-back, no zoom, no pan, no reframing.';
@@ -1358,6 +1379,7 @@ export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
         ? `The background moves continuously in this look's own movement, in step with the subject's journey; `
         : `The background environment swirls, ripples, flows, shifts, and evolves continuously in sync with the subject's journey; `) +
       `every pixel of the composition is active. The entire scene is kinetic and alive, never static or passive. ` +
+      `${NOT_IN_PLACE} ` +
       `${NO_SEAMS} ${CONSTANCY}`;
   }
   if (style === 'frame_break') {
@@ -1367,10 +1389,10 @@ export function buildMotionPrompt({ style, specKey, option, weekOf, look }) {
     return buildSpectacularArcPrompt({ specKey, option, weekOf, framed: option === 1, look: s });
   }
   const solo = own
-    ? `${s.cast.hero} holds the near foreground and moves in this look's own movement, while the whole scene around it moves the same way — every part of the frame is alive`
+    ? `${s.cast.hero} travels through the near foreground in this look's own movement, while the whole scene around it moves the same way — every part of the frame is alive`
     : soloMotionFor({ specKey, option, weekOf })(s.cast.hero);
   return `${CAMERA_LOCK} ${own ? 'Whole-scene motion' : 'Vivid ambient motion'}: ${solo}. ${movementFor(s)}` +
-    `${NO_SEAMS} ` +
+    `${realMovementFor(s.cast.hero)}${NO_SEAMS} ` +
     (own
       ? `Full energy for the whole clip, all of it in this look's own movement — never static, never calm, never jittery. `
       : `Relentless, high-velocity, premium movement — never static, never jittery. `) +

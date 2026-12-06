@@ -603,3 +603,11 @@ Video 711 (serpent style, single EON) no longer added the reference's objects, b
 
 - The movement note is now written with no cast: it never singles one form out from the rest and gives directions relative to the picture (inward, downward, toward the centre), not relative to another form. `MOVEMENT_VERSION` is 3, so older notes are re-read once on next use.
 - The video prompt and the story writer now say the first frame's main subject stays the main subject, in view, to the last frame, and no second creature, head, face or figure appears.
+
+## Real movement, not movement in place (2026-12-06)
+
+Video 714 held the approved design but barely moved: the subject slid from side to side on the spot, its head was never revealed and nothing happened. The rule from that review: movement is always noticeable. A slower reference sets the character of the motion, never its size.
+
+- Every single EON video prompt now carries a travel-and-payoff rule (`realMovementFor`): the main subject physically travels across at least half the picture, the surroundings stream in one direction, and the clip builds to one payoff in its final third where the subject turns and reveals itself fully. Parts of the subject that start outside the frame may come into view; that is the same subject, not something new.
+- Both EON formats state that swaying, rippling or sliding on the spot does not count as movement.
+- The story writer is told the same for looks taken from a moving reference.
