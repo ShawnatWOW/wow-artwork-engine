@@ -1206,7 +1206,7 @@ test('movement: the video keeps the still\'s main subject and adds no second one
   const { movementLine } = await import('../src/services/generation/director.js');
   const { MOVEMENT_VERSION } = await import('../src/services/styles/analyze.js');
   assert.ok(MOVEMENT_VERSION >= 3);
-  const line = movementFor({ movement: 'Everything coils and weaves inward in one unbroken flow, rippling in overlapping waves.' });
+  const line = movementFor(accLook({ movement: 'Everything coils and weaves inward in one unbroken flow, rippling in overlapping waves.' }));
   assert.match(line, /main subject of the first frame stays the main subject/);
   assert.match(line, /no second creature, head, face or figure appears/);
   assert.match(movementLine('Everything coils inward in one unbroken flow.'), /no new creature, head or figure appears/);
