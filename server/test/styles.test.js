@@ -1020,7 +1020,7 @@ test('a described movement is the rule for everything that moves, and the stock 
   // The sentences replace the one-phrase mood.
   const line = movementFor(look);
   assert.match(line, /^Everything that moves, moves the way this look moves: Pale stone bodies coil and uncoil/);
-  assert.match(line, /same direction of flow and the same rhythm, played large and never still\. $/);
+  assert.match(line, /same direction of flow and the same rhythm, played large and never still\. /);
   assert.doesNotMatch(line, /slow and drifting/);
   for (const [style, specKey] of SURFACES3) for (const option of [1, 2, 3]) {
     const m = buildMotionPrompt({ style, specKey, option, weekOf: 'w', look });
@@ -1164,4 +1164,39 @@ test('a counted colour rule that singles one colour out makes it a small accent'
   });
   assert.match(still, /muted red is the one accent: it appears once, on a single small element/);
   assert.match(still, /never the background/);
+});
+
+test('the movement is a way of moving, not a cast list; older notes are read again once', async () => {
+  const { movementFor } = await import('../src/services/generation/prompts.js');
+  const { MOVEMENT_VERSION } = await import('../src/services/styles/analyze.js');
+  const { movementLine } = await import('../src/services/generation/director.js');
+  const { ensureMovement } = await import('../src/services/styles/movement.js');
+  const look = { signature: ['x'], movement: 'The forms uncoil and converge on the centre in waves.' };
+  assert.match(movementFor(look), /performed only by what is already in the first frame\. Nothing new enters the scene/);
+  assert.match(movementLine(look.movement), /never add it to the story/);
+  assert.equal(normalizeCard({ style: 's', movement: look.movement, cast: { keeper: 'a', hero: 'b', companion: 'c' } }).analysis.movement_v, MOVEMENT_VERSION);
+
+  const rows = new Map();
+  const repo = {
+    getStyle: async (id) => rows.get(id),
+    updateStyle: async (id, patch) => { rows.set(id, { ...rows.get(id), ...patch }); },
+  };
+  const store = { getBuffer: async () => Buffer.from('f') };
+  const mk = (id, analysis) => ({ id, key: `k${id}`, label: 'L', source_type: 'instagram', frame_keys: ['a', 'b'], analysis: { source: { isVideo: true }, ...analysis } });
+  // A note in the old wording is read again, replaced and stamped.
+  rows.set(1, mk(1, { movement: 'A red-draped form remains near the center.', movement_at: '2026-12-01T00:00:00Z' }));
+  let calls = 0;
+  const read = async () => { calls += 1; return 'The forms uncoil and converge in waves.'; };
+  const l1 = await ensureMovement({ look: { id: 1, key: 'k1', movement: 'A red-draped form remains near the center.' }, repo, store, read });
+  assert.equal(calls, 1);
+  assert.equal(l1.movement, 'The forms uncoil and converge in waves.');
+  assert.equal(rows.get(1).analysis.movement_v, MOVEMENT_VERSION);
+  // Then never again.
+  await ensureMovement({ look: l1, repo, store, read });
+  assert.equal(calls, 1);
+  // A failed re-read keeps the old note and tries again next time.
+  rows.set(2, mk(2, { movement: 'Old note about a figure.', movement_at: '2026-12-01T00:00:00Z' }));
+  const l2 = await ensureMovement({ look: { id: 2, key: 'k2', movement: 'Old note about a figure.' }, repo, store, read: async () => null });
+  assert.equal(l2.movement, 'Old note about a figure.');
+  assert.equal(rows.get(2).analysis.movement_v, undefined);
 });

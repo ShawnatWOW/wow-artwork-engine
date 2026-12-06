@@ -1310,7 +1310,12 @@ export function movementFor(s) {
   if (brief) {
     return `Everything that moves, moves the way this look moves: ${brief}. That is the movement of every ` +
       `character and of the scenery itself, from the first moment to the last — the same kind of motion, ` +
-      `the same direction of flow and the same rhythm, played large and never still. `;
+      `the same direction of flow and the same rhythm, played large and never still. ` +
+      // A way of moving, not a cast list (video 708 grew a draped figure and
+      // a floor that the movement note mentioned and the design never had).
+      `That is HOW things move, not WHAT is in the picture: it is performed only by what is already in the ` +
+      `first frame. Nothing new enters the scene, nothing in it is replaced, and it stays the same ` +
+      `scene with the same subjects for the whole clip. `;
   }
   const sig = String(s?.motionSignature || '').trim().replace(/[.\s]+$/, '');
   if (!hasLock(s) || !sig || EDIT_WORDS.test(sig)) return '';
