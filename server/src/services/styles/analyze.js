@@ -40,7 +40,7 @@ Return STRICT JSON with exactly these fields:
  "texture": "<one short phrase>",
  "composition": "<one short phrase about scale, framing, density — how much of the frame the subject fills, how empty the rest is>",
  "motion_signature": "<one short phrase: how the subjects and the material themselves MOVE in this world — flowing, billowing, colliding, drifting — drawn from the frames and the motion hint. The movement INSIDE the picture only, never the editing: no cuts, transitions, zooms or camera moves>",
- "movement": "<TWO or THREE sentences, 30-70 words, describing HOW THIS REFERENCE MOVES so that someone who never saw it could animate a different scene the same way. The frames are in time order: compare each with the next and say WHAT moves (the subjects, the material, the background), HOW it moves (coils, unfurls, ripples, pours, pulses, shatters, swarms, orbits…), in WHICH DIRECTION it travels across or through the picture, and its RHYTHM (one unbroken flow, waves, bursts and rests, a steady pulse). Describe the KIND of movement, never its speed — no slow, fast, gentle, rapid. The movement INSIDE the picture only, never the editing: no cuts, transitions, zooms or camera moves. A still reference: ''>",
+ "movement": "<TWO or THREE sentences, 30-70 words, describing HOW THIS REFERENCE MOVES so that someone who never saw it could animate a different scene the same way. The frames are in time order: compare each with the next and say WHAT moves (the subjects, the material, the background), HOW it moves (coils, unfurls, ripples, pours, pulses, shatters, swarms, orbits…), in WHICH DIRECTION it travels across or through the picture, and its RHYTHM (one unbroken flow, waves, bursts and rests, a steady pulse). Write it in GENERIC terms only — 'the forms', 'the main form', 'the smaller forms', 'the material', 'the surroundings': never name the reference's own objects, creatures, figures, clothing, colours or setting, never count them, and never tell its story or how it ends. It is a way of moving that will be applied to a different picture, so it must not bring anything from this one with it. Describe the KIND of movement, never its speed — no slow, fast, gentle, rapid. The movement INSIDE the picture only, never the editing: no cuts, transitions, zooms or camera moves. A still reference: ''>",
  "cast": {
    "keeper": "<a colossal, slow, awe-inspiring non-human creature or living object native to this world, rendered WITH this style's treatment, 6-14 words>",
    "hero": "<a mid-sized, fast, agile non-human creature or living object, with the treatment, 6-14 words>",
@@ -130,6 +130,7 @@ export function normalizeCard(raw) {
       composition: s(raw.composition, 160), motion_signature: s(raw.motion_signature, 160),
       // HOW the reference moves, in sentences (2026-11-30) — see prompts.movementFor.
       movement: s(raw.movement, 420),
+      movement_v: MOVEMENT_VERSION,
       avoid, confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : null,
     },
   };
@@ -198,11 +199,16 @@ export async function analyzeStyle({ frames, hints = {} } = {}) {
 // on its card. Re-running the whole analyst to get one would also rewrite the
 // look (the same reel read twice gives two different cards), so this asks the
 // one question and nothing else: the card's look is left exactly as it is.
+// Version of the movement wording. 2 (2026-12-05): generic terms only. The
+// first notes named what was IN the reel ("a red-draped form remains near
+// the center"), and the video staged the reel's scene on top of the approved
+// design (video 708). A note below this version is read again once.
+export const MOVEMENT_VERSION = 2;
 const MOVEMENT_SYSTEM = `You are shown frames from a moving reference piece, evenly sampled and in time order. Describe HOW IT MOVES so that someone who never saw it could animate a completely different scene the same way.
 
 Compare each frame with the next and say, in TWO or THREE sentences (30-70 words): WHAT moves (the subjects, the material, the background), HOW it moves (coils, unfurls, ripples, pours, pulses, shatters, swarms, orbits…), in WHICH DIRECTION it travels across or through the picture, and its RHYTHM (one unbroken flow, waves, bursts and rests, a steady pulse).
 
-Rules: describe the KIND of movement, never its speed — no slow, fast, gentle, rapid. Only the movement INSIDE the picture, never the editing — no cuts, transitions, zooms or camera moves. Do not describe people as people; describe how the forms and the material move. Never name a real artist, brand, film or character. Never use the words billboard, sign, panel, pod, artwork, poster, canvas, display, screen, logo, text.
+Rules: write it in GENERIC terms only — 'the forms', 'the main form', 'the smaller forms', 'the material', 'the surroundings': never name the reference's own objects, creatures, figures, clothing, colours or setting, never count them, and never tell its story or how it ends. It is a way of moving that will be applied to a different picture, so it must not bring anything from this one with it. Describe the KIND of movement, never its speed — no slow, fast, gentle, rapid. Only the movement INSIDE the picture, never the editing — no cuts, transitions, zooms or camera moves. Do not describe people as people; describe how the forms and the material move. Never name a real artist, brand, film or character. Never use the words billboard, sign, panel, pod, artwork, poster, canvas, display, screen, logo, text.
 
 Return STRICT JSON {"movement":"<the sentences>"}. If nothing visibly changes between the frames, return {"movement":""}.`;
 

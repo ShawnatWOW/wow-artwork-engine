@@ -11,13 +11,16 @@
 // call or a failed save all leave the look exactly as it was.
 
 import logger from '../../config/logger.js';
-import { readMovement } from './analyze.js';
+import { readMovement, MOVEMENT_VERSION } from './analyze.js';
 
 /** Does this look come from a moving reference that has no movement yet? Pure. */
 export function needsMovement(look, row) {
-  if (!look?.id || look.sourceType === 'builtin' || look.movement) return false;
+  if (!look?.id || look.sourceType === 'builtin') return false;
   const an = row?.analysis || {};
-  if (an.movement || an.movement_at) return false; // already read (even if it came back empty)
+  // Already read in the current wording (even if it came back empty). A note
+  // in an older wording is read again once: it may name the reel's objects.
+  const read = Boolean(an.movement || an.movement_at);
+  if (read && (an.movement_v || 1) >= MOVEMENT_VERSION) return false;
   return Boolean(an.source?.isVideo) && (row?.frame_keys?.length || 0) >= 2;
 }
 
@@ -28,7 +31,7 @@ export function needsMovement(look, row) {
  */
 export async function ensureMovement({ look, repo, store, read = readMovement } = {}) {
   try {
-    if (!look?.id || look.sourceType === 'builtin' || look.movement) return look;
+    if (!look?.id || look.sourceType === 'builtin') return look;
     const row = await repo.getStyle(look.id);
     if (!needsMovement(look, row)) return look;
     const images = [];
@@ -37,10 +40,10 @@ export async function ensureMovement({ look, repo, store, read = readMovement } 
     if (movement == null) return look; // failed: try again next time
     const current = await repo.getStyle(look.id);
     await repo.updateStyle(look.id, {
-      analysis: { ...(current?.analysis || {}), movement, movement_at: new Date().toISOString() },
+      analysis: { ...(current?.analysis || {}), movement, movement_at: new Date().toISOString(), movement_v: MOVEMENT_VERSION },
     });
     logger.info({ styleId: look.id, key: look.key, found: Boolean(movement) }, 'Style movement read');
-    return movement ? { ...look, movement } : look;
+    return { ...look, movement };
   } catch (err) {
     logger.warn({ styleId: look?.id, err: err.message }, 'Could not fill in the style movement');
     return look;

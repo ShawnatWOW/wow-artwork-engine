@@ -586,3 +586,13 @@ Two gaps seen on the first design made after the movement change (a single EON d
 2. **A singled-out colour was painted as half the picture.** A colour rule such as "two colors per frame: white and one muted red" counts and names its colours, so the painter was told only "use these colours". The red came out as the background, as ribbons and as splatter, where the reference has one small red figure. A counted rule that singles one colour out ("one muted red", "a single gold") now marks that colour as the accent (`sceneColours` → `accent`): it appears once, on one small element, never as the background or as streaks.
 
 Looks with no `movement`, built-in looks, and colour rules that single nothing out produce the same prompts as before. Designs made before this date keep their stored prompts.
+
+## The movement is a way of moving, not a cast list (2026-12-05)
+
+The first video made in a reel's own movement (a single EON design in a serpent style) moved like the reel, and also turned into the reel: a draped figure and a floor appeared and the design's main subject was replaced. The style's movement note had described what was in the reference as well as how it moved, and the video model staged it.
+
+1. **The note is written in generic terms.** The analyst is told to describe "the forms", "the main form", "the surroundings" and never the reference's own objects, colours, setting or story.
+2. **The video prompt and the story writer say so too.** The movement is performed only by what is already in the first frame; nothing new enters and nothing is replaced (`movementFor`, `movementLine`).
+3. **Older notes are read again once.** Notes carry a version (`movement_v`). A note in the earlier wording is re-read from the stored frames the next time the style is used, about two cents, the same way a missing note is filled in. A failed read keeps the old note and tries again next time.
+
+Designs made before this date keep their stored video prompts.
