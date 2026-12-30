@@ -231,9 +231,10 @@ const config = {
 
   scheduler: {
     weeklyCron: process.env.WEEKLY_RUN_CRON || '0 9 * * 1',
-    // In-process scheduler is opt-in so dev/test/CI never auto-fire a run.
-    // Enable in production (PM2) to fire the weekly batch automatically.
-    enabled: bool(process.env.SCHEDULER_ENABLED, false),
+    // Off for good, whatever SCHEDULER_ENABLED says: the Monday batch is made by
+    // WOW OCC's Artwork Engine now, and two engines would both spend on it.
+    // The page's own button still makes a batch here.
+    enabled: false,
   },
 };
 
