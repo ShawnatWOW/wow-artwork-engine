@@ -380,7 +380,7 @@ at a time, "N of 3 reviewed" progress per sign.
 - **🔒 Rotate the leaked Google service-account key** (`google-drive-server-account.json`,
   historically committed in `wow-contract-query`). Standing security task — confirm it's
   rotated + scrubbed from git history if not already done. Tracked in Linear (DEL-143).
-- **Weekly auto-run** (`SCHEDULER_ENABLED`) stays OFF until you want hands-off Mondays.
+- **Weekly auto-run** is OFF for good here: WOW OCC's Artwork Engine makes the Monday batch. `SCHEDULER_ENABLED` is not read.
 - **Housekeeping:** `wow-contract-query` `dev` branch is behind `master` — sync when convenient.
 
 ---

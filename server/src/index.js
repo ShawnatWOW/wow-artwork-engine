@@ -25,8 +25,8 @@ async function main() {
     logger.info({ port: config.port, env: config.env }, 'WOW Artwork Engine listening');
   });
 
-  // Weekly generation scheduler — opt-in (SCHEDULER_ENABLED) so it only fires
-  // in production, never in dev/CI.
+  // Weekly generation scheduler — off for good (config.scheduler): WOW OCC
+  // makes the Monday batch.
   let scheduler = null;
   if (config.scheduler.enabled) {
     scheduler = startScheduler({
@@ -34,7 +34,7 @@ async function main() {
     });
     logger.info({ next: scheduler.next?.toISOString() }, 'Weekly scheduler enabled');
   } else {
-    logger.info('Weekly scheduler disabled (set SCHEDULER_ENABLED=true to enable)');
+    logger.info('Weekly scheduler disabled: WOW OCC makes the Monday batch');
   }
 
   const shutdown = async (signal) => {

@@ -20,7 +20,7 @@ M1 wires the M0 primitives into a full weekly pipeline:
 - **Asset store** (`src/services/storage/`) — `local` disk (default, $0) or
   `s3`, one interface, keyed `runs/<id>/<surface>/opt<n>/…`.
 - **Weekly scheduler** (`src/services/scheduler.js`) — dependency-free cron
-  matcher + in-process trigger, opt-in via `SCHEDULER_ENABLED`.
+  matcher + in-process trigger, off for good since WOW OCC makes the Monday batch.
 - **Run API** (`src/routes/runs.js`) — `POST /runs`, `GET /runs`,
   `GET /runs/:id` (run + artworks + EON sequences) — feeds the M2 dashboard.
 
